@@ -1,0 +1,615 @@
+:section: 3.5
+:sectnums:
+:toc: left
+
+== Streams
+
+We've gained a good understanding of assignment as a tool in modeling, as well as an appreciation of the complex problems that assignment raises. It is time to ask whether we could have gone about things in a different way, so as to avoid some of these problems. In this section, we explore an alternative approach to modeling state, based on data structures called _streams_. As we shall see, streams can mitigate some of the complexity of modeling state.
+
+Let's step back and review where this complexity comes from. In an attempt to model real-world phenomena, we made some apparently reasonable decisions: We modeled real-world objects with local state by computational objects with local variables. We identified time variation in the real world with time variation in the computer. We implemented the time variation of the states of the model objects in the computer with assignments to the local variables of the model objects.
+
+Is there another approach? Can we avoid identifying time in the computer with time in the modeled world? Must we make the model change with time in order to model phenomena in a changing world? Think about the issue in terms of mathematical functions. We can describe the time-varying behavior of a quantity _x_ as a function of time _x_(_t_). If we concentrate on _x_ instant by instant, we think of it as a changing quantity. Yet if we concentrate on the entire time history of values, we do not emphasize change -- the function itself does not change.footnote:[Physicists sometimes adopt this view by introducing the ``world lines'' of particles as a device for reasoning about motion. We've also already mentioned (section <<_sec_2.2.3>>) that this is the natural way to think about signal-processing systems. We will explore applications of streams to signal processing in section <<_sec_3.5.3>>.]
+
+If time is measured in discrete steps, then we can model a time function as a (possibly infinite) sequence. In this section, we will see how to model change in terms of sequences that represent the time histories of the systems being modeled. To accomplish this, we introduce new data structures called _streams_. From an abstract point of view, a stream is simply a sequence. However, we will find that the straightforward implementation of streams as lists (as in section <<_sec_2.2.1>>) doesn't fully reveal the power of stream processing. As an alternative, we introduce the technique of _delayed evaluation_, which enables us to represent very large (even infinite) sequences as streams.
+
+Stream processing lets us model systems that have state without ever using assignment or mutable data. This has important implications, both theoretical and practical, because we can build models that avoid the drawbacks inherent in introducing assignment. On the other hand, the stream framework raises difficulties of its own, and the question of which modeling technique leads to more modular and more easily maintained systems remains open.
+
+=== Streams Are Delayed Lists
+
+As we saw in section <<_sec_2.2.3>>, sequences can serve as standard interfaces for combining program modules. We formulated powerful abstractions for manipulating sequences, such as `map`, `filter`, and `accumulate`, that capture a wide variety of operations in a manner that is both succinct and elegant.
+
+Unfortunately, if we represent sequences as lists, this elegance is bought at the price of severe inefficiency with respect to both the time and space required by our computations. When we represent manipulations on sequences as transformations of lists, our programs must construct and copy data structures (which may be huge) at every step of a process.
+
+To see why this is true, let us compare two programs for computing the sum of all the prime numbers in an interval. The first program is written in standard iterative style:footnote:[Assume that we have a predicate `is_prime` (e.g., as in section <<_sec_1.2.6>>) that tests for primality.]
+
+[source,python]
+----
+def sum_primes(a, b):
+    def iter(count, accum):
+        if count > b:
+            return accum
+        elif is_prime(count):
+            return iter(count + 1, count + accum)
+        else:
+            return iter(count + 1, accum)
+    return iter(a, 0)
+----
+
+The second program performs the same computation using the sequence operations of section <<_sec_2.2.3>>:
+
+[source,python]
+----
+def sum_primes(a, b):
+    return accumulate(add,
+                      0,
+                      filter(is_prime, enumerate_interval(a, b)))
+----
+
+In carrying out the computation, the first program needs to store only the sum being accumulated. In contrast, the filter in the second program cannot do any testing until `enumerate_interval` has constructed a complete list of the numbers in the interval. The filter generates another list, which in turn is passed to `accumulate` before being collapsed to form a sum. Such large intermediate storage is not needed by the first program, which we can think of as enumerating the interval incrementally, adding each prime to the sum as it is generated.
+
+The inefficiency in using lists becomes painfully apparent if we use the sequence paradigm to compute the second prime in the interval from 10,000 to 1,000,000 by evaluating the expression
+
+[source,python]
+----
+car(cdr(filter(is_prime,
+               enumerate_interval(10000, 1000000))))
+----
+
+This expression does find the second prime, but the computational overhead is outrageous. We construct a list of almost a million integers, filter this list by testing each element for primality, and then ignore almost all of the result. In a more traditional programming style, we would interleave the enumeration and the filtering, and stop when we reached the second prime.
+
+Streams are a clever idea that allows one to use sequence manipulations without incurring the costs of manipulating sequences as lists. With streams we can achieve the best of both worlds: We can formulate programs elegantly as sequence manipulations, while attaining the efficiency of incremental computation. The basic idea is to arrange to construct a stream only partially, and to pass the partial construction to the program that consumes the stream. If the consumer attempts to access a part of the stream that has not yet been constructed, the stream will automatically construct just enough more of itself to produce the required part, thus preserving the illusion that the entire stream exists. In other words, although we will write programs as if we were processing complete sequences, we design our stream implementation to automatically and transparently interleave the construction of the stream with its use.
+
+On the surface, streams are just lists with different names for the procedures that manipulate them. There is a constructor, `cons_stream`, and two selectors, `stream_car` and `stream_cdr`, which satisfy the constraints
+
+image::ch3-Z-G-34.gif[]
+
+There is a distinguishable object, `the_empty_stream`, which cannot be the result of any `cons_stream` operation, and which can be identified with the predicate `is_stream_null`.footnote:[In the MIT implementation, `the_empty_stream` is the same as the empty list `'()`, and `is_stream_null` is the same as `is_null`.] Thus we can make and use streams, in just the same way as we can make and use lists, to represent aggregate data arranged in a sequence. In particular, we can build stream analogs of the list operations from chapter 2, such as `list_ref`, `map`, and `for_each`:footnote:[This should bother you. The fact that we are defining such similar procedures for streams and lists indicates that we are missing some underlying abstraction. Unfortunately, in order to exploit this abstraction, we will need to exert finer control over the process of evaluation than we can at present. We will discuss this point further at the end of section <<_sec_3.5.4>>. In section <<_sec_4.2>>, we'll develop a framework that unifies lists and streams.]
+
+[source,python]
+----
+def stream_ref(s, n):
+    if n == 0:
+        return stream_car(s)
+    else:
+        return stream_ref(stream_cdr(s), n - 1)
+
+def stream_map(proc, s):
+    if is_stream_null(s):
+        return the_empty_stream
+    else:
+        return cons_stream(proc(stream_car(s)),
+                           stream_map(proc, stream_cdr(s)))
+
+def stream_for_each(proc, s):
+    if is_stream_null(s):
+        return 'done'
+    else:
+        proc(stream_car(s))
+        return stream_for_each(proc, stream_cdr(s))
+----
+
+`stream_for_each` is useful for viewing streams:
+
+[source,python]
+----
+def display_stream(s):
+    return stream_for_each(display_line, s)
+
+def display_line(x):
+    print()
+    print(x)
+----
+
+To make the stream implementation automatically and transparently interleave the construction of a stream with its use, we will arrange for the `cdr` of a stream to be evaluated when it is accessed by the `stream_cdr` procedure rather than when the stream is constructed by `cons_stream`. This implementation choice is reminiscent of our discussion of rational numbers in section <<_sec_2.1.2>>, where we saw that we can choose to implement rational numbers so that the reduction of numerator and denominator to lowest terms is performed either at construction time or at selection time. The two rational-number implementations produce the same data abstraction, but the choice has an effect on efficiency. There is a similar relationship between streams and ordinary lists. As a data abstraction, streams are the same as lists. The difference is the time at which the elements are evaluated. With ordinary lists, both the `car` and the `cdr` are evaluated at construction time. With streams, the `cdr` is evaluated at selection time.
+
+Our implementation of streams will be based on a special form called `delay`. Evaluating `delay(<exp>)` does not evaluate the expression `<exp>`, but rather returns a so-called _delayed object_, which we can think of as a ``promise'' to evaluate `<exp>` at some future time. As a companion to `delay`, there is a procedure called `force` that takes a delayed object as argument and performs the evaluation -- in effect, forcing the `delay` to fulfill its promise. We will see below how `delay` and `force` can be implemented, but first let us use these to construct streams.
+
+`cons_stream` is a special form defined so that
+
+[source,python]
+----
+cons_stream(<a>, <b>)
+----
+
+is equivalent to
+
+[source,python]
+----
+cons(<a>, delay(<b>))
+----
+
+What this means is that we will construct streams using pairs. However, rather than placing the value of the rest of the stream into the `cdr` of the pair we will put there a promise to compute the rest if it is ever requested. `stream_car` and `stream_cdr` can now be defined as procedures:
+
+[source,python]
+----
+def stream_car(stream):
+    return car(stream)
+
+def stream_cdr(stream):
+    return force(cdr(stream))
+----
+
+`stream_car` selects the `car` of the pair; `stream_cdr` selects the `cdr` of the pair and evaluates the delayed expression found there to obtain the rest of the stream.footnote:[Although `stream_car` and `stream_cdr` can be defined as procedures, `cons_stream` must be a special form. If `cons_stream` were a procedure, then, according to our model of evaluation, evaluating `cons_stream(<a>, <b>)` would automatically cause `<b>` to be evaluated, which is precisely what we do not want to happen. For the same reason, `delay` must be a special form, though `force` can be an ordinary procedure.]
+
+==== The stream implementation in action
+
+To see how this implementation behaves, let us analyze the ``outrageous'' prime computation we saw above, reformulated in terms of streams:
+
+[source,python]
+----
+stream_car(
+ stream_cdr(
+  stream_filter(is_prime,
+                stream_enumerate_interval(10000, 1000000))))
+----
+
+We will see that it does indeed work efficiently.
+
+We begin by calling `stream_enumerate_interval` with the arguments 10,000 and 1,000,000. `stream_enumerate_interval` is the stream analog of `enumerate_interval` (section <<_sec_2.2.3>>):
+
+[source,python]
+----
+def stream_enumerate_interval(low, high):
+    if low > high:
+        return the_empty_stream
+    else:
+        return cons_stream(
+            low,
+            stream_enumerate_interval(low + 1, high))
+----
+
+and thus the result returned by `stream_enumerate_interval`, formed by the `cons_stream`, isfootnote:[The numbers shown here do not really appear in the delayed expression. What actually appears is the original expression, in an environment in which the variables are bound to the appropriate numbers. For example, `low + 1` with `low` bound to 10,000 actually appears where `10001` is shown.]
+
+[source,python]
+----
+cons(10000,
+     delay(stream_enumerate_interval(10001, 1000000)))
+----
+
+That is, `stream_enumerate_interval` returns a stream represented as a pair whose `car` is 10,000 and whose `cdr` is a promise to enumerate more of the interval if so requested. This stream is now filtered for primes, using the stream analog of the `filter` procedure (section <<_sec_2.2.3>>):
+
+[source,python]
+----
+def stream_filter(pred, stream):
+    if is_stream_null(stream):
+        return the_empty_stream
+    elif pred(stream_car(stream)):
+        return cons_stream(stream_car(stream),
+                           stream_filter(pred,
+                                         stream_cdr(stream)))
+    else:
+        return stream_filter(pred, stream_cdr(stream))
+----
+
+`stream_filter` tests the `stream_car` of the stream (the `car` of the pair, which is 10,000). Since this is not prime, `stream_filter` examines the `stream_cdr` of its input stream. The call to `stream_cdr` forces evaluation of the delayed `stream_enumerate_interval`, which now returns
+
+[source,python]
+----
+cons(10001,
+     delay(stream_enumerate_interval(10002, 1000000)))
+----
+
+`stream_filter` now looks at the `stream_car` of this stream, 10,001, sees that this is not prime either, forces another `stream_cdr`, and so on, until `stream_enumerate_interval` yields the prime 10,007, whereupon `stream_filter`, according to its definition, returns
+
+[source,python]
+----
+cons_stream(stream_car(stream),
+            stream_filter(pred, stream_cdr(stream)))
+----
+
+which in this case is
+
+[source,python]
+----
+cons(10007,
+     delay(
+         stream_filter(
+          is_prime,
+          cons(10008,
+               delay(
+                 stream_enumerate_interval(10009,
+                                           1000000))))))
+----
+
+This result is now passed to `stream_cdr` in our original expression. This forces the delayed `stream_filter`, which in turn keeps forcing the delayed `stream_enumerate-interval` until it finds the next prime, which is 10,009. Finally, the result passed to `stream_car` in our original expression is
+
+[source,python]
+----
+cons(10009,
+     delay(
+         stream_filter(
+          is_prime,
+          cons(10010,
+               delay(
+                 stream_enumerate_interval(10011,
+                                           1000000))))))
+----
+
+`stream_car` returns 10,009, and the computation is complete. Only as many integers were tested for primality as were necessary to find the second prime, and the interval was enumerated only as far as was necessary to feed the prime filter.
+
+In general, we can think of delayed evaluation as ``demand-driven'' programming, whereby each stage in the stream process is activated only enough to satisfy the next stage. What we have done is to decouple the actual order of events in the computation from the apparent structure of our procedures. We write procedures as if the streams existed ``all at once'' when, in reality, the computation is performed incrementally, as in traditional programming styles.
+
+==== Implementing `delay` and `force`
+
+Although `delay` and `force` may seem like mysterious operations, their implementation is really quite straightforward. `delay` must package an expression so that it can be evaluated later on demand, and we can accomplish this simply by treating the expression as the body of a procedure. `delay` can be a special form such that
+
+[source,python]
+----
+delay(<exp>)
+----
+
+is syntactic sugar for
+
+[source,python]
+----
+lambda: <exp>
+----
+
+`force` simply calls the procedure (of no arguments) produced by `delay`, so we can implement `force` as a procedure:
+
+[source,python]
+----
+def force(delayed_object):
+    return delayed_object()
+----
+
+This implementation suffices for `delay` and `force` to work as advertised, but there is an important optimization that we can include. In many applications, we end up forcing the same delayed object many times. This can lead to serious inefficiency in recursive programs involving streams. (See exercise 3.57.) The solution is to build delayed objects so that the first time they are forced, they store the value that is computed. Subsequent forcings will simply return the stored value without repeating the computation. In other words, we implement `delay` as a special-purpose memoized procedure similar to the one described in exercise 3.27. One way to accomplish this is to use the following procedure, which takes as argument a procedure (of no arguments) and returns a memoized version of the procedure. The first time the memoized procedure is run, it saves the computed result. On subsequent evaluations, it simply returns the result.
+
+[source,python]
+----
+def memo_proc(proc):
+    already_run = False
+    result = None
+    def delayed():
+        nonlocal already_run, result
+        if not already_run:
+            result = proc()
+            already_run = True
+            return result
+        else:
+            return result
+    return delayed
+----
+
+`delay` is then defined so that `delay(<exp>)` is equivalent to
+
+[source,python]
+----
+memo_proc(lambda: <exp>)
+----
+
+and `force` is as defined previously.footnote:[There are many possible implementations of streams other than the one described in this section. Delayed evaluation, which is the key to making streams practical, was inherent in Algol 60's _call-by-name_ parameter-passing method. The use of this mechanism to implement streams was first described by Landin (1965). Delayed evaluation for streams was introduced into Lisp by Friedman and Wise (1976). In their implementation, `cons` always delays evaluating its arguments, so that lists automatically behave as streams. The memoizing optimization is also known as _call-by-need_. The Algol community would refer to our original delayed objects as _call-by-name thunks_ and to the optimized versions as _call-by-need thunks_.]
+
+*Exercise 3.50.* Complete the following definition, which generalizes `stream_map` to allow procedures that take multiple arguments, analogous to `map` in section <<_sec_2.2.3>>, footnote 12.
+
+[source,python]
+----
+def stream_map(proc, *argstreams):
+    if is_stream_null(argstreams[0]):
+        return the_empty_stream
+    else:
+        return cons_stream(
+            proc(*map(stream_car, argstreams)),
+            stream_map(proc, *map(stream_cdr, argstreams)))
+----
+
+*Exercise 3.51.* In order to take a closer look at delayed evaluation, we will use the following procedure, which simply returns its argument after printing it:
+
+[source,python]
+----
+def show(x):
+    display_line(x)
+    return x
+----
+
+What does the interpreter print in response to evaluating each expression in the following sequence?
+
+[source,python]
+----
+x = stream_map(show, stream_enumerate_interval(0, 10))
+stream_ref(x, 5)
+stream_ref(x, 7)
+----
+
+*Exercise 3.52.* Consider the sequence of expressions
+
+[source,python]
+----
+sum = 0
+def accum(x):
+    nonlocal sum
+    sum += x
+    return sum
+
+seq = stream_map(accum, stream_enumerate_interval(1, 20))
+y = stream_filter(is_even, seq)
+z = stream_filter(lambda x: x % 5 == 0, seq)
+stream_ref(y, 7)
+display_stream(z)
+----
+
+What is the value of `sum` after each of the above expressions is evaluated? What is the printed response to evaluating the `stream_ref` and `display_stream` expressions? Would these responses differ if we had implemented `delay(<exp>)` simply as `lambda: <exp>` without using the optimization provided by `memo_proc` ? Explain.
+
+=== Infinite Streams
+
+We have seen how to support the illusion of manipulating streams as complete entities even though, in actuality, we compute only as much of the stream as we need to access. We can exploit this technique to represent sequences efficiently as streams, even if the sequences are very long. What is more striking, we can use streams to represent sequences that are infinitely long. For instance, consider the following definition of the stream of positive integers:
+
+[source,python]
+----
+def integers_starting_from(n):
+    return cons_stream(n, integers_starting_from(n + 1))
+
+integers = integers_starting_from(1)
+----
+
+This makes sense because `integers` will be a pair whose `car` is 1 and whose `cdr` is a promise to produce the integers beginning with 2. This is an infinitely long stream, but in any given time we can examine only a finite portion of it. Thus, our programs will never know that the entire infinite stream is not there.
+
+Using `integers` we can define other infinite streams, such as the stream of integers that are not divisible by 7:
+
+[source,python]
+----
+def divisible(x, y):
+    return x % y == 0
+
+no_sevens = stream_filter(lambda x: not divisible(x, 7),
+                          integers)
+----
+
+Then we can find integers not divisible by 7 simply by accessing elements of this stream:
+
+[source,python]
+----
+stream_ref(no_sevens, 100)
+# 117
+----
+
+In analogy with `integers`, we can define the infinite stream of Fibonacci numbers:
+
+[source,python]
+----
+def fibgen(a, b):
+    return cons_stream(a, fibgen(b, a + b))
+
+fibs = fibgen(0, 1)
+----
+
+`fibs` is a pair whose `car` is 0 and whose `cdr` is a promise to evaluate `fibgen(1, 1)`. When we evaluate this delayed `fibgen(1, 1)`, it will produce a pair whose `car` is 1 and whose `cdr` is a promise to evaluate `fibgen(1, 2)`, and so on.
+
+For a look at a more exciting infinite stream, we can generalize the `no_sevens` example to construct the infinite stream of prime numbers, using a method known as the _sieve of Eratosthenes_.footnote:[Eratosthenes, a third-century B.C. Alexandrian Greek philosopher, is famous for giving the first accurate estimate of the circumference of the Earth, which he computed by observing shadows cast at noon on the day of the summer solstice. Eratosthenes's sieve method, although ancient, has formed the basis for special-purpose hardware ``sieves'' that, until recently, were the most powerful tools in existence for locating large primes. Since the 70s, however, these methods have been superseded by outgrowths of the probabilistic techniques discussed in section <<_sec_1.2.6>>.] We start with the integers beginning with 2, which is the first prime. To get the rest of the primes, we start by filtering the multiples of 2 from the rest of the integers. This leaves a stream beginning with 3, which is the next prime. Now we filter the multiples of 3 from the rest of this stream. This leaves a stream beginning with 5, which is the next prime, and so on. In other words, we construct the primes by a sieving process, described as follows: To sieve a stream `S`, form a stream whose first element is the first element of `S` and the rest of which is obtained by filtering all multiples of the first element of `S` out of the rest of `S` and sieving the result. This process is readily described in terms of stream operations:
+
+[source,python]
+----
+def sieve(stream):
+    return cons_stream(
+        stream_car(stream),
+        sieve(stream_filter(
+            lambda x: not divisible(x, stream_car(stream)),
+            stream_cdr(stream))))
+
+primes = sieve(integers_starting_from(2))
+----
+
+Now to find a particular prime we need only ask for it:
+
+[source,python]
+----
+stream_ref(primes, 50)
+# 233
+----
+
+It is interesting to contemplate the signal-processing system set up by `sieve`, shown in the ``Henderson diagram'' in figure 3.31.footnote:[We have named these figures after Peter Henderson, who was the first person to show us diagrams of this sort as a way of thinking about stream processing. Each solid line represents a stream of values being transmitted. The dashed line from the `car` to the `cons` and the `filter` indicates that this is a single value rather than a stream.] The input stream feeds into an ``un`cons`er'' that separates the first element of the stream from the rest of the stream. The first element is used to construct a divisibility filter, through which the rest is passed, and the output of the filter is fed to another sieve box. Then the original first element is `cons`ed onto the output of the internal sieve to form the output stream. Thus, not only is the stream infinite, but the signal processor is also infinite, because the sieve contains a sieve within it.
+
+image::ch3-Z-G-35.gif[Figure 3.31: The prime sieve viewed as a signal-processing system.]
+
+==== Defining streams implicitly
+
+The `integers` and `fibs` streams above were defined by specifying ``generating'' procedures that explicitly compute the stream elements one by one. An alternative way to specify streams is to take advantage of delayed evaluation to define streams implicitly. For example, the following expression defines the stream `ones` to be an infinite stream of ones:
+
+[source,python]
+----
+ones = cons_stream(1, lambda: ones) # Implicit definition requires lambda for recursion
+----
+
+This works much like the definition of a recursive procedure: `ones` is a pair whose `car` is 1 and whose `cdr` is a promise to evaluate `ones`. Evaluating the `cdr` gives us again a 1 and a promise to evaluate `ones`, and so on.
+
+We can do more interesting things by manipulating streams with operations such as `add_streams`, which produces the elementwise sum of two given streams:footnote:[This uses the generalized version of `stream_map` from exercise 3.50.]
+
+[source,python]
+----
+def add_streams(s1, s2):
+    return stream_map(add, s1, s2)
+
+def add(x, y): return x + y
+----
+
+Now we can define the integers as follows:
+
+[source,python]
+----
+integers = cons_stream(1, lambda: add_streams(ones, integers))
+----
+
+This defines `integers` to be a stream whose first element is 1 and the rest of which is the sum of `ones` and `integers`. Thus, the second element of `integers` is 1 plus the first element of `integers`, or 2; the third element of `integers` is 1 plus the second element of `integers`, or 3; and so on. This definition works because, at any point, enough of the `integers` stream has been generated so that we can feed it back into the definition to produce the next integer.
+
+We can define the Fibonacci numbers in the same style:
+
+[source,python]
+----
+fibs = cons_stream(0,
+                   lambda: cons_stream(1,
+                                       lambda: add_streams(stream_cdr(fibs),
+                                                           fibs)))
+----
+
+This definition says that `fibs` is a stream beginning with 0 and 1, such that the rest of the stream can be generated by adding `fibs` to itself shifted by one place:
+
+[cols="1,1,1,1,1,1,1,1,1,1,3"]
+|===
+| | |1 |1 |2 |3 |5 |8 |13 |21 |`...` = `stream_cdr(fibs)`
+| |0 |1 |1 |2 |3 |5 |8 |13 |21 |34 |`...` = `fibs`
+|0 |1 |1 |2 |3 |5 |8 |13 |21 |34 |55 |`...` = `fibs`
+|===
+
+`scale_stream` is another useful procedure in formulating such stream definitions. This multiplies each item in a stream by a given constant:
+
+[source,python]
+----
+def scale_stream(stream, factor):
+    return stream_map(lambda x: x * factor, stream)
+----
+
+For example,
+
+[source,python]
+----
+double = cons_stream(1, lambda: scale_stream(double, 2))
+----
+
+produces the stream of powers of 2: 1, 2, 4, 8, 16, 32, `...`.
+
+An alternate definition of the stream of primes can be given by starting with the integers and filtering them by testing for primality. We will need the first prime, 2, to get started:
+
+[source,python]
+----
+primes = cons_stream(
+    2,
+    lambda: stream_filter(is_prime, integers_starting_from(3)))
+----
+
+This definition is not so straightforward as it appears, because we will test whether a number _n_ is prime by checking whether _n_ is divisible by a prime (not by just any integer) less than or equal to `sqrt(n)`:
+
+[source,python]
+----
+def is_prime(n):
+    def iter(ps):
+        if square(stream_car(ps)) > n:
+            return True
+        elif divisible(n, stream_car(ps)):
+            return False
+        else:
+            return iter(stream_cdr(ps))
+    return iter(primes)
+----
+
+This is a recursive definition, since `primes` is defined in terms of the `is_prime` predicate, which itself uses the `primes` stream. The reason this procedure works is that, at any point, enough of the `primes` stream has been generated to test the primality of the numbers we need to check next. That is, for every _n_ we test for primality, either _n_ is not prime (in which case there is a prime already generated that divides it) or _n_ is prime (in which case there is a prime already generated -- i.e., a prime less than _n_ -- that is greater than `sqrt(n)`).footnote:[This last point is very subtle and relies on the fact that _p_~_n_+1~ <= _p_~_n~^2^. (Here, _p_~_k~ denotes the _k_th prime.) Estimates such as these are very difficult to establish. The ancient proof by Euclid that there are an infinite number of primes shows that _p_~_n_+1~ <= _p_~1~ _p_~2~ ... _p_~_n~ + 1, and no substantially better result was proved until 1851, when the Russian mathematician P. L. Chebyshev established that _p_~_n_+1~ <= 2_p_~_n~ for all _n_. This result, originally conjectured in 1845, is known as _Bertrand's hypothesis_. A proof can be found in section 22.3 of Hardy and Wright 1960.]
+
+*Exercise 3.53.* Without running the program, describe the elements of the stream defined by
+
+[source,python]
+----
+s = cons_stream(1, lambda: add_streams(s, s))
+----
+
+*Exercise 3.54.* Define a procedure `mul_streams`, analogous to `add_streams`, that produces the elementwise product of its two input streams. Use this together with the stream of `integers` to complete the following definition of the stream whose _n_th element (counting from 0) is _n_ + 1 factorial:
+
+[source,python]
+----
+def mul_streams(s1, s2):
+    return stream_map(lambda x, y: x * y, s1, s2)
+
+factorials = cons_stream(1, lambda: mul_streams(factorials, integers_starting_from(2)))
+----
+
+*Exercise 3.55.* Define a procedure `partial_sums` that takes as argument a stream _S_ and returns the stream whose elements are _S_~0~, _S_~0~ + _S_~1~, _S_~0~ + _S_~1~ + _S_~2~, `...`. For example, `partial_sums(integers)` should be the stream 1, 3, 6, 10, 15, `...`.
+
+*Exercise 3.56.* A famous problem, first raised by R. Hamming, is to enumerate, in ascending order with no repetitions, all positive integers with no prime factors other than 2, 3, or 5. One obvious way to do this is to simply test each integer in turn to see whether it has any factors other than 2, 3, and 5. But this is very inefficient, since, as the integers get larger, fewer and fewer of them fit the requirement. As an alternative, let us call the required stream of numbers `S` and notice the following facts about it.
+
+* `S` begins with 1.
+* The elements of `scale_stream(S, 2)` are also elements of `S`.
+* The same is true for `scale_stream(S, 3)` and `scale_stream(S, 5)`.
+* These are all the elements of `S`.
+
+Now all we have to do is combine elements from these sources. For this we define a procedure `merge` that combines two ordered streams into one ordered result stream, eliminating repetitions:
+
+[source,python]
+----
+def merge(s1, s2):
+    if is_stream_null(s1):
+        return s2
+    elif is_stream_null(s2):
+        return s1
+    else:
+        s1car = stream_car(s1)
+        s2car = stream_car(s2)
+        if s1car < s2car:
+            return cons_stream(s1car, merge(stream_cdr(s1), s2))
+        elif s1car > s2car:
+            return cons_stream(s2car, merge(s1, stream_cdr(s2)))
+        else:
+            return cons_stream(s1car, merge(stream_cdr(s1), stream_cdr(s2)))
+----
+
+Then the required stream may be constructed with `merge`, as follows:
+
+[source,python]
+----
+S = cons_stream(1, lambda: merge(scale_stream(S, 2),
+                                 merge(scale_stream(S, 3),
+                                       scale_stream(S, 5))))
+----
+
+*Exercise 3.57.* How many additions are performed when we compute the _n_th Fibonacci number using the definition of `fibs` based on the `add_streams` procedure? Show that the number of additions would be exponentially greater if we had implemented `delay(<exp>)` simply as `lambda: <exp>`, without using the optimization provided by the `memo_proc` procedure described in section <<_sec_3.5.1>>.footnote:[This exercise shows how call-by-need is closely related to ordinary memoization as described in exercise 3.27. In that exercise, we used assignment to explicitly construct a local table. Our call-by-need stream optimization effectively constructs such a table automatically, storing values in the previously forced parts of the stream.]
+
+*Exercise 3.58.* Give an interpretation of the stream computed by the following procedure:
+
+[source,python]
+----
+def expand(num, den, radix):
+    return cons_stream(
+        (num * radix) // den,
+        expand((num * radix) % den, den, radix))
+----
+
+(`//` is a primitive that returns the integer quotient of two integers.) What are the successive elements produced by `expand(1, 7, 10)` ? What is produced by `expand(3, 8, 10)` ?
+
+*Exercise 3.59.* In section <<_sec_2.5.3>> we saw how to implement a polynomial arithmetic system representing polynomials as lists of terms. In a similar way, we can work with _power series_, such as
+
+image::ch3-Z-G-36.gif[]
+
+image::ch3-Z-G-37.gif[]
+
+image::ch3-Z-G-38.gif[]
+
+represented as infinite streams. We will represent the series _a_~0~ + _a_~1~ _x_ + _a_~2~ _x_^2^ + _a_~3~ _x_^3^ + `...` as the stream whose elements are the coefficients _a_~0~, _a_~1~, _a_~2~, _a_~3~, `...`.
+
+a\. The integral of the series _a_~0~ + _a_~1~ _x_ + _a_~2~ _x_^2^ + _a_~3~ _x_^3^ + `...` is the series
+
+image::ch3-Z-G-39.gif[]
+
+where _c_ is any constant. Define a procedure `integrate_series` that takes as input a stream _a_~0~, _a_~1~, _a_~2~, `...` representing a power series and returns the stream _a_~0~, (1/2)_a_~1~, (1/3)_a_~2~, `...` of coefficients of the non-constant terms of the integral of the series. (Since the result has no constant term, it doesn't represent a power series; when we use `integrate_series`, we will `cons` on the appropriate constant.)
+
+b\. The function _x_ -> _e_^_x_ is its own derivative. This implies that _e_^_x_ and the integral of _e_^_x_ are the same series, except for the constant term, which is _e_^0^ = 1. Accordingly, we can generate the series for _e_^_x_ as
+
+[source,python]
+----
+exp_series = cons_stream(1, lambda: integrate_series(exp_series))
+----
+
+Show how to generate the series for sine and cosine, starting from the facts that the derivative of sine is cosine and the derivative of cosine is the negative of sine:
+
+[source,python]
+----
+cosine_series = cons_stream(1, lambda: scale_stream(integrate_series(sine_series), -1))
+sine_series = cons_stream(0, lambda: integrate_series(cosine_series))
+----
+
+*Exercise 3.60.* With power series represented as streams of coefficients as in exercise 3.59, adding series is implemented by `add_streams`. Complete the definition of the following procedure for multiplying series:
+
+[source,python]
+----
+def mul_series(s1, s2):
+    return cons_stream(stream_car(s1) * stream_car(s2),
+                       add_streams(scale_stream(stream_cdr(s2), stream_car(s1)),
+                                   mul_series(stream_cdr(s1), s2)))
+----
+
+You can test your procedure by verifying that _sin_^2^ _x_ + _cos_^2^ _x_ = 1, using the series from exercise 3.59.
+
+*Exercise 3.61.* Let _S_ be a power series (exercise 3.59) whose constant term is 1. Suppose we want to find the power series 1/_S_, that is, the series _X_ such that _S_ * _X_ = 1. Write _S_ = 1 + _S_~_R_~ where _S_~_R_~ is the part of _S_ after the constant term. Then we can solve for _X_ as follows:
+
+image::ch3-Z-G-40.gif[]
+
+In other words, _X_ is the power series whose constant term is 1 and whose higher-order terms are given by the negative of _S_~_R_~ times _X_. Use this idea to write a procedure `invert_unit_series` that computes 1/_S_ for a power series _S_ with constant term 1. You will need to use `mul_series` from exercise 3.60.
+
+*Exercise 3.62.* Use the results of exercises 3.60 and 3.61 to define a procedure `div_series` that divides two power series. `di_series` should work for any two series, provided that the denominator series begins with a nonzero constant term. (If the denominator has a zero constant term, then `div_series` should signal an error.)
+

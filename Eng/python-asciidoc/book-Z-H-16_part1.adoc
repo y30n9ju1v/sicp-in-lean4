@@ -1,0 +1,376 @@
+:section: 2.3
+:sectnums:
+:toc: left
+
+== Symbolic Data
+
+All the compound data objects we have used so far were constructed ultimately from numbers. In this section we extend the representational capability of our language by introducing the ability to work with arbitrary symbols as data.
+
+=== Quotation
+
+If we can form compound data using symbols, we can have lists such as
+
+[source,python]
+----
+['a', 'b', 'c', 'd']
+[23, 45, 17]
+[['Norah', 12], ['Molly', 9], ['Anna', 7], ['Lauren', 6], ['Charlotte', 4]]
+----
+
+Lists containing symbols can look just like the expressions of our language:
+
+[source,python]
+----
+['*', ['+', 23, 45], ['+', 'x', 9]]
+
+['define', ['fact', 'n'], ['if', ['=', 'n', 1], 1, ['*', 'n', ['fact', ['-', 'n', 1]]]]]
+----
+
+In order to manipulate symbols we need a new element in our language: the ability to _quote_ a data object. Suppose we want to construct the list `(a b)`. We can't accomplish this with `(list a b)`, because this expression constructs a list of the _values_ of `a` and `b` rather than the symbols themselves. This issue is well known in the context of natural languages, where words and sentences may be regarded either as semantic entities or as character strings (syntactic entities). The common practice in natural languages is to use quotation marks to indicate that a word or a sentence is to be treated literally as a string of characters. For instance, the first letter of ``John'' is clearly ``J.'' If we tell somebody ``say your name aloud,'' we expect to hear that person's name. However, if we tell somebody ``say `your name' aloud,'' we expect to hear the words ``your name.'' Note that we are forced to nest quotation marks to describe what somebody else might say.footnote:[Allowing quotation in a language wreaks havoc with the ability to reason about the language in simple terms, because it destroys the notion that equals can be substituted for equals. For example, three is one plus two, but the word ``three'' is not the phrase ``one plus two.'' Quotation is powerful because it gives us a way to build expressions that manipulate other expressions (as we will see when we write an interpreter in chapter 4). But allowing statements in a language that talk about other statements in that language makes it very difficult to maintain any coherent principle of what ``equals can be substituted for equals'' should mean. For example, if we know that the evening star is the morning star, then from the statement ``the evening star is Venus'' we can deduce ``the morning star is Venus.'' However, given that ``John knows that the evening star is Venus'' we cannot infer that ``John knows that the morning star is Venus.'']
+
+We can follow this same practice to identify lists and symbols that are to be treated as data objects rather than as expressions to be evaluated. However, our format for quoting differs from that of natural languages in that we place a quotation mark (traditionally, the single quote symbol `'`) only at the beginning of the object to be quoted. We can get away with this in Scheme syntax because we rely on blanks and parentheses to delimit objects. Thus, the meaning of the single quote character is to quote the next object.footnote:[The single quote is different from the double quote we have been using to enclose character strings to be printed. Whereas the single quote can be used to denote lists or symbols, the double quote is used only with character strings. In this book, the only use for character strings is as items to be printed.]
+
+Now we can distinguish between symbols and their values:
+
+[source,python]
+----
+a = 1
+b = 2
+
+list(a, b)
+# [1, 2]
+
+list('a', 'b')
+# ['a', 'b']
+
+list('a', b)
+# ['a', 2]
+----
+
+Quotation also allows us to type in compound objects, using the conventional printed representation for lists:footnote:[Strictly, our use of the quotation mark violates the general rule that all compound expressions in our language should be delimited by parentheses and look like lists. We can recover this consistency by introducing a special form `quote`, which serves the same purpose as the quotation mark. Thus, we would type `(quote a)` instead of `'a`, and we would type `(quote (a b c))` instead of `'(a b c)`. This is precisely how the interpreter works. The quotation mark is just a single-character abbreviation for wrapping the next complete expression with `quote` to form `(quote <expression>)`. This is important because it maintains the principle that any expression seen by the interpreter can be manipulated as a data object. For instance, we could construct the expression `(car '(a b c))`, which is the same as `(car (quote (a b c)))`, by evaluating `(list 'car (list 'quote '(a b c)))`.]
+
+[source,python]
+----
+car(['a', 'b', 'c'])
+# 'a'
+
+cdr(['a', 'b', 'c'])
+# ['b', 'c']
+----
+
+In keeping with this, we can obtain the empty list by evaluating `'()`, and thus dispense with the variable `nil`.
+
+One additional primitive used in manipulating symbols is `eq?`, which takes two symbols as arguments and tests whether they are the same.footnote:[We can consider two symbols to be ``the same'' if they consist of the same characters in the same order. Such a definition skirts a deep issue that we are not yet ready to address: the meaning of ``sameness'' in a programming language. We will return to this in chapter 3 (section 3.1.3).] Using `eq?`, we can implement a useful procedure called `memq`. This takes two arguments, a symbol and a list. If the symbol is not contained in the list (i.e., is not `eq?` to any item in the list), then `memq` returns false. Otherwise, it returns the sublist of the list beginning with the first occurrence of the symbol:
+
+[source,python]
+----
+def memq(item, x):
+    if x == []:
+        return False
+    elif item == x[0]:
+        return x
+    else:
+        return memq(item, x[1:])
+----
+
+For example, the value of
+
+[source,python]
+----
+memq('apple', ['pear', 'banana', 'prune'])
+----
+
+is false, whereas the value of
+
+[source,python]
+----
+memq('apple', ['x', ['apple', 'sauce'], 'y', 'apple', 'pear'])
+----
+
+is `['apple', 'pear']`.
+
+*Exercise 2.53.* What would the interpreter print in response to evaluating each of the following expressions?
+
+[source,python]
+----
+list('a', 'b', 'c')
+
+list(list('george'))
+
+cdr([['x1', 'x2'], ['y1', 'y2']])
+
+cadr([['x1', 'x2'], ['y1', 'y2']])
+
+pair_p(car(['a', 'short', 'list']))
+
+memq('red', [['red', 'shoes'], ['blue', 'socks']])
+
+memq('red', ['red', 'shoes', 'blue', 'socks'])
+----
+
+*Exercise 2.54.* Two lists are said to be `equal?` if they contain equal elements arranged in the same order. For example,
+
+[source,python]
+----
+is_equal(['this', 'is', 'a', 'list'], ['this', 'is', 'a', 'list'])
+----
+
+is true, but
+
+[source,python]
+----
+is_equal(['this', 'is', 'a', 'list'], ['this', ['is', 'a'], 'list'])
+----
+
+is false. To be more precise, we can define `equal?` recursively in terms of the basic `eq?` equality of symbols by saying that `a` and `b` are `equal?` if they are both symbols and the symbols are `eq?`, or if they are both lists such that `(car a)` is `equal?` to `(car b)` and `(cdr a)` is `equal?` to `(cdr b)`. Using this idea, implement `equal?` as a procedure.footnote:[In practice, programmers use `equal?` to compare lists that contain numbers as well as symbols. Numbers are not considered to be symbols. The question of whether two numerically equal numbers (as tested by `=`) are also `eq?` is highly implementation-dependent. A better definition of `equal?` (such as the one that comes as a primitive in Scheme) would also stipulate that if `a` and `b` are both numbers, then `a` and `b` are `equal?` if they are numerically equal.]
+
+*Exercise 2.55.* Eva Lu Ator types to the interpreter the expression
+
+[source,python]
+----
+car(['quote', 'abracadabra'])
+----
+
+To her surprise, the interpreter prints back `quote`. Explain.
+
+=== Example: Symbolic Differentiation
+
+As an illustration of symbol manipulation and a further illustration of data abstraction, consider the design of a procedure that performs symbolic differentiation of algebraic expressions. We would like the procedure to take as arguments an algebraic expression and a variable and to return the derivative of the expression with respect to the variable. For example, if the arguments to the procedure are _ax_^_2_ + _bx_ + _c_ and _x_, the procedure should return 2_ax_ + _b_. Symbolic differentiation is of special historical significance in Lisp. It was one of the motivating examples behind the development of a computer language for symbol manipulation. Furthermore, it marked the beginning of the line of research that led to the development of powerful systems for symbolic mathematical work, which are currently being used by a growing number of applied mathematicians and physicists.
+
+In developing the symbolic-differentiation program, we will follow the same strategy of data abstraction that we followed in developing the rational-number system of section 2.1.1. That is, we will first define a differentiation algorithm that operates on abstract objects such as ``sums,'' ``products,'' and ``variables'' without worrying about how these are to be represented. Only afterward will we address the representation problem.
+
+==== The differentiation program with abstract data
+
+In order to keep things simple, we will consider a very simple symbolic-differentiation program that handles expressions that are built up using only the operations of addition and multiplication with two arguments. Differentiation of any such expression can be carried out by applying the following reduction rules:
+
+image::ch2-Z-G-45.gif[]
+
+image::ch2-Z-G-46.gif[]
+
+image::ch2-Z-G-47.gif[]
+
+image::ch2-Z-G-48.gif[]
+
+Observe that the latter two rules are recursive in nature. That is, to obtain the derivative of a sum we first find the derivatives of the terms and add them. Each of the terms may in turn be an expression that needs to be decomposed. Decomposing into smaller and smaller pieces will eventually produce pieces that are either constants or variables, whose derivatives will be either 0 or 1.
+
+To embody these rules in a procedure we indulge in a little wishful thinking, as we did in designing the rational-number implementation. If we had a means for representing algebraic expressions, we should be able to tell whether an expression is a sum, a product, a constant, or a variable. We should be able to extract the parts of an expression. For a sum, for example we want to be able to extract the addend (first term) and the augend (second term). We should also be able to construct expressions from parts. Let us assume that we already have procedures to implement the following selectors, constructors, and predicates:
+
+[cols="1,3"]
+|===
+| `is_variable(e)` | Is `e` a variable?
+| `is_same_variable(v1, v2)` | Are `v1` and `v2` the same variable?
+| `is_sum(e)` | Is `e` a sum?
+| `addend(e)` | Addend of the sum `e`.
+| `augend(e)` | Augend of the sum `e`.
+| `make_sum(a1, a2)` | Construct the sum of `a1` and `a2`.
+| `is_product(e)` | Is `e` a product?
+| `multiplier(e)` | Multiplier of the product `e`.
+| `multiplicand(e)` | Multiplicand of the product `e`.
+| `make_product(m1, m2)` | Construct the product of `m1` and `m2`.
+|===
+
+Using these, and the primitive predicate `number?`, which identifies numbers, we can express the differentiation rules as the following procedure:
+
+[source,python]
+----
+def deriv(exp, var):
+    if is_number(exp):
+        return 0
+    elif is_variable(exp):
+        if is_same_variable(exp, var):
+            return 1
+        else:
+            return 0
+    elif is_sum(exp):
+        return make_sum(deriv(addend(exp), var),
+                        deriv(augend(exp), var))
+    elif is_product(exp):
+        return make_sum(
+            make_product(multiplier(exp),
+                         deriv(multiplicand(exp), var)),
+            make_product(deriv(multiplier(exp), var),
+                         multiplicand(exp)))
+    else:
+        raise ValueError("unknown expression type -- DERIV", exp)
+----
+
+This `deriv` procedure incorporates the complete differentiation algorithm. Since it is expressed in terms of abstract data, it will work no matter how we choose to represent algebraic expressions, as long as we design a proper set of selectors and constructors. This is the issue we must address next.
+
+==== Representing algebraic expressions
+
+We can imagine many ways to use list structure to represent algebraic expressions. For example, we could use lists of symbols that mirror the usual algebraic notation, representing _ax_ + _b_ as the list `(a * x + b)`. However, one especially straightforward choice is to use the same parenthesized prefix notation that Lisp uses for combinations; that is, to represent _ax_ + _b_ as `(+ (* a x) b)`. Then our data representation for the differentiation problem is as follows:
+
+* The variables are symbols. They are identified by the primitive predicate `symbol?`:
+
+[source,python]
+----
+def is_variable(x):
+    return isinstance(x, str)
+----
+
+* Two variables are the same if the symbols representing them are `eq?`:
+
+[source,python]
+----
+def is_same_variable(v1, v2):
+    return is_variable(v1) and is_variable(v2) and v1 == v2
+----
+
+* Sums and products are constructed as lists:
+
+[source,python]
+----
+def make_sum(a1, a2):
+    return ['+', a1, a2]
+
+def make_product(m1, m2):
+    return ['*', m1, m2]
+----
+
+* A sum is a list whose first element is the symbol `+`:
+
+[source,python]
+----
+def is_sum(x):
+    return isinstance(x, list) and x[0] == '+'
+----
+
+* The addend is the second item of the sum list:
+
+[source,python]
+----
+def addend(s):
+    return s[1]
+----
+
+* The augend is the third item of the sum list:
+
+[source,python]
+----
+def augend(s):
+    return s[2]
+----
+
+* A product is a list whose first element is the symbol `*`:
+
+[source,python]
+----
+def is_product(x):
+    return isinstance(x, list) and x[0] == '*'
+----
+
+* The multiplier is the second item of the product list:
+
+[source,python]
+----
+def multiplier(p):
+    return p[1]
+----
+
+* The multiplicand is the third item of the product list:
+
+[source,python]
+----
+def multiplicand(p):
+    return p[2]
+----
+
+Thus, we need only combine these with the algorithm as embodied by `deriv` in order to have a working symbolic-differentiation program. Let us look at some examples of its behavior:
+
+[source,python]
+----
+deriv(['+', 'x', 3], 'x')
+# ['+', 1, 0]
+
+deriv(['*', 'x', 'y'], 'x')
+# ['+', ['*', 'x', 0], ['*', 1, 'y']]
+
+deriv(['*', ['*', 'x', 'y'], ['+', 'x', 3]], 'x')
+# ['+', ['*', ['*', 'x', 'y'], ['+', 1, 0]],
+#       ['*', ['+', ['*', 'x', 0], ['*', 1, 'y']],
+#             ['+', 'x', 3]]]
+----
+
+The program produces answers that are correct; however, they are unsimplified. It is true that
+
+image::ch2-Z-G-49.gif[]
+
+but we would like the program to know that _x_ \cdot 0 = 0, 1 \cdot _y_ = _y_, and 0 + _y_ = _y_. The answer for the second example should have been simply `y`. As the third example shows, this becomes a serious issue when the expressions are complex.
+
+Our difficulty is much like the one we encountered with the rational-number implementation: we haven't reduced answers to simplest form. To accomplish the rational-number reduction, we needed to change only the constructors and the selectors of the implementation. We can adopt a similar strategy here. We won't change `deriv` at all. Instead, we will change `make-sum` so that if both summands are numbers, `make-sum` will add them and return their sum. Also, if one of the summands is 0, then `make-sum` will return the other summand.
+
+[source,python]
+----
+def make_sum(a1, a2):
+    if is_number(a1) and a1 == 0:
+        return a2
+    elif is_number(a2) and a2 == 0:
+        return a1
+    elif is_number(a1) and is_number(a2):
+        return a1 + a2
+    else:
+        return ['+', a1, a2]
+----
+
+This uses the procedure `=number?`, which checks whether an expression is equal to a given number:
+
+[source,python]
+----
+def is_number_equal(exp, num):
+    return is_number(exp) and exp == num
+----
+
+Similarly, we will change `make-product` to build in the rules that 0 times anything is 0 and 1 times anything is the thing itself:
+
+[source,python]
+----
+def make_product(m1, m2):
+    if (is_number(m1) and m1 == 0) or (is_number(m2) and m2 == 0):
+        return 0
+    elif is_number(m1) and m1 == 1:
+        return m2
+    elif is_number(m2) and m2 == 1:
+        return m1
+    elif is_number(m1) and is_number(m2):
+        return m1 * m2
+    else:
+        return ['*', m1, m2]
+----
+
+Here is how this version works on our three examples:
+
+[source,python]
+----
+deriv(['+', 'x', 3], 'x')
+1
+
+deriv(['*', 'x', 'y'], 'x')
+'y'
+
+deriv(['*', ['*', 'x', 'y'], ['+', 'x', 3]], 'x')
+# ['+', ['*', 'x', 'y'], ['*', 'y', ['+', 'x', 3]]]
+----
+
+Although this is quite an improvement, the third example shows that there is still a long way to go before we get a program that puts expressions into a form that we might agree is ``simplest.'' The problem of algebraic simplification is complex because, among other reasons, a form that may be simplest for one purpose may not be for another.
+
+*Exercise 2.56.* Show how to extend the basic differentiator to handle more kinds of expressions. For instance, implement the differentiation rule
+
+image::ch2-Z-G-50.gif[]
+
+by adding a new clause to the `deriv` program and defining appropriate procedures `exponentiation?`, `base`, `exponent`, and `make-exponentiation`. (You may use the symbol `**` to denote exponentiation.) Build in the rules that anything raised to the power 0 is 1 and anything raised to the power 1 is the thing itself.
+
+*Exercise 2.57.* Extend the differentiation program to handle sums and products of arbitrary numbers of (two or more) terms. Then the last example above could be expressed as
+
+[source,python]
+----
+deriv(['*', 'x', 'y', ['+', 'x', 3]], 'x')
+----
+
+Try to do this by changing only the representation for sums and products, without changing the `deriv` procedure at all. For example, the `addend` of a sum would be the first term, and the `augend` would be the sum of the rest of the terms.
+
+*Exercise 2.58.* Suppose we want to modify the differentiation program so that it works with ordinary mathematical notation, in which `+` and `*` are infix rather than prefix operators. Since the differentiation program is defined in terms of abstract data, we can modify it to work with different representations of expressions solely by changing the predicates, selectors, and constructors that define the representation of the algebraic expressions on which the differentiator is to operate.
+
+a. Show how to do this in order to differentiate algebraic expressions presented in infix form, such as `(x + (3 * (x + (y + 2))))`. To simplify the task, assume that `+` and `*` always take two arguments and that expressions are fully parenthesized.
+
+b. The problem becomes substantially harder if we allow standard algebraic notation, such as `(x + 3 * (x + y + 2))`, which drops unnecessary parentheses and assumes that multiplication is done before addition. Can you design appropriate predicates, selectors, and constructors for this notation such that our derivative program still works?
+

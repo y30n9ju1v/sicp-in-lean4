@@ -1,0 +1,456 @@
+=== Sequences as Conventional Interfaces
+
+In working with compound data, we've stressed how data abstraction permits us to design programs without becoming enmeshed in the details of data representations, and how abstraction preserves for us the flexibility to experiment with alternative representations. In this section, we introduce another powerful design principle for working with data structures -- the use of _conventional interfaces_.
+
+In section 1.3 we saw how program abstractions, implemented as higher-order procedures, can capture common patterns in programs that deal with numerical data. Our ability to formulate analogous operations for working with compound data depends crucially on the style in which we manipulate our data structures. Consider, for example, the following procedure, analogous to the `count-leaves` procedure of section 2.2.2, which takes a tree as argument and computes the sum of the squares of the leaves that are odd:
+
+[source,python]
+----
+def sum_odd_squares(tree):
+    if null_p(tree):
+        return 0
+    elif not pair_p(tree):
+        if is_odd(tree):
+            return square(tree)
+        else:
+            return 0
+    else:
+        return sum_odd_squares(car(tree)) + sum_odd_squares(cdr(tree))
+----
+
+On the surface, this procedure is very different from the following one, which constructs a list of all the even Fibonacci numbers _Fib_(_k_), where _k_ is less than or equal to a given integer _n_:
+
+[source,python]
+----
+def even_fibs(n):
+    def next(k):
+        if k > n:
+            return nil
+        else:
+            f = fib(k)
+            if is_even(f):
+                return cons(f, next(k + 1))
+            else:
+                return next(k + 1)
+    return next(0)
+----
+
+Despite the fact that these two procedures are structurally very different, a more abstract description of the two computations reveals a great deal of similarity. The first program
+
+* enumerates the leaves of a tree;
+* filters them, selecting the odd ones;
+* squares each of the selected ones; and
+* accumulates the results using `+`, starting with 0.
+
+The second program
+
+* enumerates the integers from 0 to _n_;
+* computes the Fibonacci number for each integer;
+* filters them, selecting the even ones; and
+* accumulates the results using `cons`, starting with the empty list.
+
+A signal-processing engineer would find it natural to conceptualize these processes in terms of signals flowing through a cascade of stages, each of which implements part of the program plan, as shown in figure 2.7. In `sum-odd-squares`, we begin with an _enumerator_, which generates a ``signal'' consisting of the leaves of a given tree. This signal is passed through a _filter_, which eliminates all but the odd elements. The resulting signal is in turn passed through a _map_, which is a ``transducer'' that applies the `square` procedure to each element. The output of the map is then fed to an _accumulator_, which combines the elements using `+`, starting from an initial 0. The plan for `even-fibs` is analogous.
+
+image::ch2-Z-G-17.gif[Figure 2.7: The signal-flow plans for the procedures sum-odd-squares (top) and even-fibs (bottom) reveal the commonality between the two programs.]
+
+Unfortunately, the two procedure definitions above fail to exhibit this signal-flow structure. For instance, if we examine the `sum-odd-squares` procedure, we find that the enumeration is implemented partly by the `null?` and `pair?` tests and partly by the tree-recursive structure of the procedure. Similarly, the accumulation is found partly in the tests and partly in the addition used in the recursion. In general, there are no distinct parts of either procedure that correspond to the elements in the signal-flow description. Our two procedures decompose the computations in a different way, spreading the enumeration over the program and mingling it with the map, the filter, and the accumulation. If we could organize our programs to make the signal-flow structure manifest in the procedures we write, this would increase the conceptual clarity of the resulting code.
+
+==== Sequence Operations
+
+The key to organizing programs so as to more clearly reflect the signal-flow structure is to concentrate on the ``signals'' that flow from one stage in the process to the next. If we represent these signals as lists, then we can use list operations to implement the processing at each of the stages. For instance, we can implement the mapping stages of the signal-flow diagrams using the `map` procedure from section 2.2.1:
+
+[source,python]
+----
+map(square, [1, 2, 3, 4, 5])
+# (1 4 9 16 25)
+----
+
+Filtering a sequence to select only those elements that satisfy a given predicate is accomplished by
+
+[source,python]
+----
+def filter(predicate, sequence):
+    if null_p(sequence):
+        return nil
+    elif predicate(car(sequence)):
+        return cons(car(sequence),
+                    filter(predicate, cdr(sequence)))
+    else:
+        return filter(predicate, cdr(sequence))
+
+filter(is_odd, [1, 2, 3, 4, 5])
+# (1 3 5)
+----
+
+Accumulations can be implemented by
+
+[source,python]
+----
+def accumulate(op, initial, sequence):
+    if null_p(sequence):
+        return initial
+    else:
+        return op(car(sequence),
+                  accumulate(op, initial, cdr(sequence)))
+
+accumulate(add, 0, [1, 2, 3, 4, 5])
+15
+accumulate(mul, 1, [1, 2, 3, 4, 5])
+120
+accumulate(cons, nil, [1, 2, 3, 4, 5])
+# (1 2 3 4 5)
+----
+
+All that remains to implement signal-flow diagrams is to enumerate the sequence of elements to be processed. For `even-fibs`, we need to generate the sequence of integers in a given range, which we can do as follows:
+
+[source,python]
+----
+def enumerate_interval(low, high):
+    if low > high:
+        return nil
+    else:
+        return cons(low, enumerate_interval(low + 1, high))
+
+enumerate_interval(2, 7)
+# (2 3 4 5 6 7)
+----
+
+To enumerate the leaves of a tree, we can usefootnote:[This is, in fact, precisely the `fringe` procedure from exercise 2.28. Here we've renamed it to emphasize that it is part of a family of general sequence-manipulation procedures.]
+
+[source,python]
+----
+def enumerate_tree(tree):
+    if null_p(tree):
+        return nil
+    elif not pair_p(tree):
+        return list(tree)
+    else:
+        return append(enumerate_tree(car(tree)),
+                      enumerate_tree(cdr(tree)))
+
+enumerate_tree(list(1, list(2, list(3, 4)), 5))
+# (1 2 3 4 5)
+----
+
+Now we can reformulate `sum-odd-squares` and `even-fibs` as in the signal-flow diagrams. For `sum-odd-squares`, we enumerate the sequence of leaves of the tree, filter this to keep only the odd numbers in the sequence, square each element, and sum the results:
+
+[source,python]
+----
+def sum_odd_squares(tree):
+    return accumulate(add,
+                      0,
+                      map(square,
+                          filter(is_odd,
+                                 enumerate_tree(tree))))
+----
+
+For `even-fibs`, we enumerate the integers from 0 to _n_, generate the Fibonacci number for each of these integers, filter the resulting sequence to keep only the even elements, and accumulate the results into a list:
+
+[source,python]
+----
+def even_fibs(n):
+    return accumulate(cons,
+                      nil,
+                      filter(is_even,
+                             map(fib,
+                                 enumerate_interval(0, n))))
+----
+
+The value of expressing programs as sequence operations is that this helps us make program designs that are modular, that is, designs that are constructed by combining relatively independent pieces. We can encourage modular design by providing a library of standard components together with a conventional interface for connecting the components in flexible ways.
+
+Modular construction is a powerful strategy for controlling complexity in engineering design. In real signal-processing applications, for example, designers regularly build systems by cascading elements selected from standardized families of filters and transducers. Similarly, sequence operations provide a library of standard program elements that we can mix and match. For instance, we can reuse pieces from the `sum-odd-squares` and `even-fibs` procedures in a program that constructs a list of the squares of the first _n_ + 1 Fibonacci numbers:
+
+[source,python]
+----
+def list_fib_squares(n):
+    return accumulate(cons,
+                      nil,
+                      map(square,
+                          map(fib,
+                              enumerate_interval(0, n))))
+
+list_fib_squares(10)
+# (0 1 1 4 9 25 64 169 441 1156 3025)
+----
+
+We can rearrange the pieces and use them in computing the product of the odd integers in a sequence:
+
+[source,python]
+----
+def product_of_squares_of_odd_elements(sequence):
+    return accumulate(mul,
+                      1,
+                      map(square,
+                          filter(is_odd, sequence)))
+
+product_of_squares_of_odd_elements([1, 2, 3, 4, 5])
+225
+----
+
+We can also formulate conventional data-processing applications in terms of sequence operations. Suppose we have a sequence of personnel records and we want to find the salary of the highest-paid programmer. Assume that we have a selector `salary` that returns the salary of a record, and a predicate `programmer?` that tests if a record is for a programmer. Then we can write
+
+[source,python]
+----
+def salary_of_highest_paid_programmer(records):
+    return accumulate(max,
+                      0,
+                      map(salary,
+                          filter(is_programmer, records)))
+----
+
+These examples give just a hint of the vast range of operations that can be expressed as sequence operations.footnote:[Richard Waters (1979) developed a program that automatically analyzes traditional Fortran programs, viewing them in terms of maps, filters, and accumulations. He found that fully 90 percent of the code in the Fortran Scientific Subroutine Package fits neatly into this paradigm. One of the reasons for the success of Lisp as a programming language is that lists provide a standard medium for expressing ordered collections so that they can be manipulated using higher-order operations. The programming language APL owes much of its power and appeal to a similar choice. In APL all data are represented as arrays, and there is a universal and convenient set of generic operators for all sorts of array operations.]
+
+Sequences, implemented here as lists, serve as a conventional interface that permits us to combine processing modules. Additionally, when we uniformly represent structures as sequences, we have localized the data-structure dependencies in our programs to a small number of sequence operations. By changing these, we can experiment with alternative representations of sequences, while leaving the overall design of our programs intact. We will exploit this capability in section 3.5, when we generalize the sequence-processing paradigm to admit infinite sequences.
+
+*Exercise 2.33.* Fill in the missing expressions to complete the following definitions of some basic list-manipulation operations as accumulations:
+
+[source,python]
+----
+def map(p, sequence):
+    return accumulate(lambda x, y: <??>, nil, sequence)
+
+def append(seq1, seq2):
+    return accumulate(cons, <??>, <??>)
+
+def length(sequence):
+    return accumulate(<??>, 0, sequence)
+----
+
+*Exercise 2.34.* Evaluating a polynomial in _x_ at a given value of _x_ can be formulated as an accumulation. We evaluate the polynomial
+
+image::ch2-Z-G-18.gif[]
+
+using a well-known algorithm called _Horner's rule_, which structures the computation as
+
+image::ch2-Z-G-19.gif[]
+
+In other words, we start with _an_, multiply by _x_, add _an_-1, multiply by _x_, and so on, until we reach _a_0.footnote:[According to Knuth (1981), this rule was formulated by W. G. Horner early in the nineteenth century, but the method was actually used by Newton over a hundred years earlier. Horner's rule evaluates the polynomial using fewer additions and multiplications than does the straightforward method of first computing _an_ _xn_, then adding _an_-1_xn_-1, and so on. In fact, it is possible to prove that any algorithm for evaluating arbitrary polynomials must use at least as many additions and multiplications as does Horner's rule, and thus Horner's rule is an optimal algorithm for polynomial evaluation. This was proved (for the number of additions) by A. M. Ostrowski in a 1954 paper that essentially founded the modern study of optimal algorithms. The analogous statement for multiplications was proved by V. Y. Pan in 1966. The book by Borodin and Munro (1975) provides an overview of these and other results about optimal algorithms.] Fill in the following template to produce a procedure that evaluates a polynomial using Horner's rule. Assume that the coefficients of the polynomial are arranged in a sequence, from _a_0 through _an_.
+
+[source,python]
+----
+def horner_eval(x, coefficient_sequence):
+    return accumulate(lambda this_coeff, higher_terms: <??>,
+                      0,
+                      coefficient_sequence)
+----
+
+For example, to compute 1 + 3_x_ + 5_x_^3^ + _x_^5^ at _x_ = 2 you would evaluate
+
+[source,python]
+----
+horner_eval(2, list(1, 3, 0, 5, 0, 1))
+----
+
+*Exercise 2.35.* Redefine `count-leaves` from section 2.2.2 as an accumulation:
+
+[source,python]
+----
+def count_leaves(t):
+    return accumulate(<??>, <??>, map(<??>, <??>))
+----
+
+*Exercise 2.36.* The procedure `accumulate-n` is similar to `accumulate` except that it takes as its third argument a sequence of sequences, which are all assumed to have the same number of elements. It applies the designated accumulation procedure to combine all the first elements of the sequences, all the second elements of the sequences, and so on, and returns a sequence of the results. For instance, if `s` is a sequence containing four sequences, `((1 2 3) (4 5 6) (7 8 9) (10 11 12))`, then the value of `(accumulate-n + 0 s)` should be the sequence `(22 26 30)`. Fill in the missing expressions in the following definition of `accumulate-n`:
+
+[source,python]
+----
+def accumulate_n(op, init, seqs):
+    if null_p(car(seqs)):
+        return nil
+    else:
+        return cons(accumulate(op, init, <??>),
+                    accumulate_n(op, init, <??>))
+----
+
+*Exercise 2.37.* Suppose we represent vectors _v_ = (_vi_) as sequences of numbers, and matrices _m_ = (_mij_) as sequences of vectors (the rows of the matrix). For example, the matrix
+
+image::ch2-Z-G-20.gif[]
+
+is represented as the sequence `((1 2 3 4) (4 5 6 6) (6 7 8 9))`. With this representation, we can use sequence operations to concisely express the basic matrix and vector operations. These operations (which are described in any book on matrix algebra) are the following:
+
+image::ch2-Z-G-21.gif[]
+
+We can define the dot product asfootnote:[This definition uses the extended version of `map` described in footnote 12.]
+
+[source,python]
+----
+def dot_product(v, w):
+    return accumulate(add, 0, map(mul, v, w))
+----
+
+Fill in the missing expressions in the following procedures for computing the other matrix operations. (The procedure `accumulate-n` is defined in exercise 2.36.)
+
+[source,python]
+----
+def matrix_mul_vector(m, v):
+    return map(<??>, m)
+
+def transpose(mat):
+    return accumulate_n(<??>, <??>, mat)
+
+def matrix_mul_matrix(m, n):
+    cols = transpose(n)
+    return map(<??>, m)
+----
+
+*Exercise 2.38.* The `accumulate` procedure is also known as `fold-right`, because it combines the first element of the sequence with the result of combining all the elements to the right. There is also a `fold-left`, which is similar to `fold-right`, except that it combines elements working in the opposite direction:
+
+[source,python]
+----
+def fold_left(op, initial, sequence):
+    def iter(result, rest):
+        if null_p(rest):
+            return result
+        else:
+            return iter(op(result, car(rest)),
+                        cdr(rest))
+    return iter(initial, sequence)
+----
+
+What are the values of
+
+[source,python]
+----
+fold_right(div, 1, list(1, 2, 3))
+fold_left(div, 1, list(1, 2, 3))
+fold_right(list, nil, list(1, 2, 3))
+fold_left(list, nil, list(1, 2, 3))
+----
+
+Give a property that `op` should satisfy to guarantee that `fold-right` and `fold-left` will produce the same values for any sequence.
+
+*Exercise 2.39.* Complete the following definitions of `reverse` (exercise 2.18) in terms of `fold-right` and `fold-left` from exercise 2.38:
+
+[source,python]
+----
+def reverse(sequence):
+    return fold_right(lambda x, y: <??>, nil, sequence)
+
+def reverse(sequence):
+    return fold_left(lambda x, y: <??>, nil, sequence)
+----
+
+==== Nested Mappings
+
+We can extend the sequence paradigm to include many computations that are commonly expressed using nested loops.footnote:[This approach to nested mappings was shown to us by David Turner, whose languages KRC and Miranda provide elegant formalisms for dealing with these constructs. The examples in this section (see also exercise 2.42) are adapted from Turner 1981. In section 3.5.3, we'll see how this approach generalizes to infinite sequences.] Consider this problem: Given a positive integer _n_, find all ordered pairs of distinct positive integers _i_ and _j_, where 1 < _j_ < _i_ < _n_, such that _i_ + _j_ is prime. For example, if _n_ is 6, then the pairs are the following:
+
+image::ch2-Z-G-22.gif[]
+
+A natural way to organize this computation is to generate the sequence of all ordered pairs of positive integers less than or equal to _n_, filter to select those pairs whose sum is prime, and then, for each pair (_i_, _j_) that passes through the filter, produce the triple (_i_,_j_,_i_ + _j_).
+
+Here is a way to generate the sequence of pairs: For each integer _i_ < _n_, enumerate the integers _j_ < _i_, and for each such _i_ and _j_ generate the pair (_i_,_j_). In terms of sequence operations, we map along the sequence `(enumerate-interval 1 n)`. For each _i_ in this sequence, we map along the sequence `(enumerate-interval 1 (- i 1))`. For each _j_ in this latter sequence, we generate the pair `(list i j)`. This gives us a sequence of pairs for each _i_. Combining all the sequences for all the _i_ (by accumulating with `append`) produces the required sequence of pairs:footnote:[We're representing a pair here as a list of two elements rather than as a Lisp pair. Thus, the ``pair'' (_i_,_j_) is represented as `(list i j)`, not `(cons i j)`.]
+
+[source,python]
+----
+accumulate(append,
+           nil,
+           map(lambda i:
+                 map(lambda j: list(i, j),
+                     enumerate_interval(1, i - 1)),
+               enumerate_interval(1, n)))
+----
+
+The combination of mapping and accumulating with `append` is so common in this sort of program that we will isolate it as a separate procedure:
+
+[source,python]
+----
+def flatmap(proc, seq):
+    return accumulate(append, nil, map(proc, seq))
+----
+
+Now filter this sequence of pairs to find those whose sum is prime. The filter predicate is called for each element of the sequence; its argument is a pair and it must extract the integers from the pair. Thus, the predicate to apply to each element in the sequence is
+
+[source,python]
+----
+def is_prime_sum(pair):
+    return is_prime(car(pair) + cadr(pair))
+----
+
+Finally, generate the sequence of results by mapping over the filtered pairs using the following procedure, which constructs a triple consisting of the two elements of the pair along with their sum:
+
+[source,python]
+----
+def make_pair_sum(pair):
+    return list(car(pair), cadr(pair), car(pair) + cadr(pair))
+----
+
+Combining all these steps yields the complete procedure:
+
+[source,python]
+----
+def prime_sum_pairs(n):
+    return map(make_pair_sum,
+               filter(is_prime_sum,
+                      flatmap(lambda i:
+                                map(lambda j: list(i, j),
+                                    enumerate_interval(1, i - 1)),
+                              enumerate_interval(1, n))))
+----
+
+Nested mappings are also useful for sequences other than those that enumerate intervals. Suppose we wish to generate all the permutations of a set _S_; that is, all the ways of ordering the items in the set. For instance, the permutations of {1,2,3} are {1,2,3}, {1,3,2}, {2,1,3}, {2,3,1}, {3,1,2}, and {3,2,1}. Here is a plan for generating the permutations of _S_: For each item _x_ in _S_, recursively generate the sequence of permutations of _S_ - _x_,footnote:[The set _S_ - _x_ is the set of all elements of _S_, excluding _x_.] and adjoin _x_ to the front of each one. This yields, for each _x_ in _S_, the sequence of permutations of _S_ that begin with _x_. Combining these sequences for all _x_ gives all the permutations of _S_:footnote:[Semicolons in Scheme code are used to introduce _comments_. Everything from the semicolon to the end of the line is ignored by the interpreter. In this book we don't use many comments; we try to make our programs self-documenting by using descriptive names.]
+
+[source,python]
+----
+def permutations(s):
+    if null_p(s):
+        return list(nil)
+    else:
+        return flatmap(lambda x:
+                         map(lambda p: cons(x, p),
+                             permutations(remove(x, s))),
+                       s)
+----
+
+Notice how this strategy reduces the problem of generating permutations of _S_ to the problem of generating the permutations of sets with fewer elements than _S_. In the terminal case, we work our way down to the empty list, which represents a set of no elements. For this, we generate `(list nil)`, which is a sequence with one item, namely the set with no elements. The `remove` procedure used in `permutations` returns all the items in a given sequence except for a given item. This can be expressed as a simple filter:
+
+[source,python]
+----
+def remove(item, sequence):
+    return filter(lambda x: x != item,
+                  sequence)
+----
+
+*Exercise 2.40.* Define a procedure `unique-pairs` that, given an integer _n_, generates the sequence of pairs (_i_,_j_) with 1 < _j_ < _i_ < _n_. Use `unique-pairs` to simplify the definition of `prime-sum-pairs` given above.
+
+*Exercise 2.41.* Write a procedure to find all ordered triples of distinct positive integers _i_, _j_, and _k_ less than or equal to a given integer _n_ that sum to a given integer _s_.
+
+*Exercise 2.42.*
+image::ch2-Z-G-23.gif[Figure 2.8: A solution to the eight-queens puzzle.]
+
+The ``eight-queens puzzle'' asks how to place eight queens on a chessboard so that no queen is in check from any other (i.e., no two queens are in the same row, column, or diagonal). One possible solution is shown in figure 2.8. One way to solve the puzzle is to work across the board, placing a queen in each column. Once we have placed _k_ - 1 queens, we must place the _k_th queen in a position where it does not check any of the queens already on the board. We can formulate this approach recursively: Assume that we have already generated the sequence of all possible ways to place _k_ - 1 queens in the first _k_ - 1 columns of the board. For each of these ways, generate an extended set of positions by placing a queen in each row of the _k_th column. Now filter these, keeping only the positions for which the queen in the _k_th column is safe with respect to the other queens. This produces the sequence of all ways to place _k_ queens in the first _k_ columns. By continuing this process, we will produce not only one solution, but all solutions to the puzzle.
+
+We implement this solution as a procedure `queens`, which returns a sequence of all solutions to the problem of placing _n_ queens on an _n_ x _n_ chessboard. `Queens` has an internal procedure `queen-cols` that returns the sequence of all ways to place queens in the first _k_ columns of the board.
+
+[source,python]
+----
+def queens(board_size):
+    def queen_cols(k):
+        if k == 0:
+            return list(empty_board)
+        else:
+            return filter(
+                lambda positions: is_safe(k, positions),
+                flatmap(
+                    lambda rest_of_queens:
+                        map(lambda new_row:
+                                adjoin_position(new_row, k, rest_of_queens),
+                            enumerate_interval(1, board_size)),
+                    queen_cols(k - 1)))
+    return queen_cols(board_size)
+----
+
+In this procedure `rest-of-queens` is a way to place _k_ - 1 queens in the first _k_ - 1 columns, and `new-row` is a proposed row in which to place the queen for the _k_th column. Complete the program by implementing the representation for sets of board positions, including the procedure `adjoin-position`, which adjoins a new row-column position to a set of positions, and `empty-board`, which represents an empty set of positions. You must also write the procedure `safe?`, which determines for a set of positions, whether the queen in the _k_th column is safe with respect to the others. (Note that we need only check whether the new queen is safe -- the other queens are already guaranteed safe with respect to each other.)
+
+*Exercise 2.43.* Louis Reasoner is having a terrible time doing exercise 2.42. His `queens` procedure seems to work, but it runs extremely slowly. (Louis never does manage to wait long enough for it to solve even the 6 x 6 case.) When Louis asks Eva Lu Ator for help, she points out that he has interchanged the order of the nested mappings in the `flatmap`, writing it as
+
+[source,python]
+----
+flatmap(
+ lambda new_row:
+   map(lambda rest_of_queens:
+         adjoin_position(new_row, k, rest_of_queens),
+       queen_cols(k - 1)),
+ enumerate_interval(1, board_size))
+----
+
+Explain why this interchange makes the program run slowly. Estimate how long it will take Louis's program to solve the eight-queens puzzle, assuming that the program in exercise 2.42 solves the puzzle in time _T_.
+

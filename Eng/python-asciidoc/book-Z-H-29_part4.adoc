@@ -1,0 +1,550 @@
+=== Rules and Unification
+
+`Apply-rules` is the rule analog of `find-assertions` (section <<_sec_4.4.4.3>>). It takes as input a pattern and a frame, and it forms a stream of extension frames by applying rules from the data base. `Stream-flatmap` maps `apply-a-rule` down the stream of possibly applicable rules (selected by `fetch-rules`, section <<_sec_4.4.4.5>>) and combines the resulting streams of frames.
+
+[source,python]
+----
+def apply_rules(pattern, frame):
+    return stream_flatmap(
+        lambda rule: apply_a_rule(rule, pattern, frame),
+        fetch_rules(pattern, frame)
+    )
+----
+
+`Apply-a-rule` applies rules using the method outlined in section <<_sec_4.4.2>>. It first augments its argument frame by unifying the rule conclusion with the pattern in the given frame. If this succeeds, it evaluates the rule body in this new frame.
+
+Before any of this happens, however, the program renames all the variables in the rule with unique new names. The reason for this is to prevent the variables for different rule applications from becoming confused with each other. For instance, if two rules both use a variable named `?x`, then each one may add a binding for `?x` to the frame when it is applied. These two `?x`'s have nothing to do with each other, and we should not be fooled into thinking that the two bindings must be consistent. Rather than rename variables, we could devise a more clever environment structure; however, the renaming approach we have chosen here is the most straightforward, even if not the most efficient. (See exercise <<_thm_4.79>>.) Here is the `apply-a-rule` procedure:
+
+[source,python]
+----
+def apply_a_rule(rule, query_pattern, query_frame):
+    clean_rule = rename_variables_in(rule)
+    unify_result = unify_match(
+        query_pattern,
+        conclusion(clean_rule),
+        query_frame
+    )
+    if unify_result == 'failed':
+        return the_empty_stream
+    else:
+        return qeval(
+            rule_body(clean_rule),
+            singleton_stream(unify_result)
+        )
+----
+
+The selectors `rule-body` and `conclusion` that extract parts of a rule are defined in section <<_sec_4.4.4.7>>.
+
+We generate unique variable names by associating a unique identifier (such as a number) with each rule application and combining this identifier with the original variable names. For example, if the rule-application identifier is 7, we might change each `?x` in the rule to `?x-7` and each `?y` in the rule to `?y-7`. (`Make-new-variable` and `new-rule-application-id` are included with the syntax procedures in section <<_sec_4.4.4.7>>.)
+
+[source,python]
+----
+def rename_variables_in(rule):
+    rule_application_id = new_rule_application_id()
+    
+    def tree_walk(exp):
+        if is_var(exp):
+            return make_new_variable(exp, rule_application_id)
+        elif is_pair(exp):
+            return cons(tree_walk(car(exp)), tree_walk(cdr(exp)))
+        else:
+            return exp
+            
+    return tree_walk(rule)
+----
+
+The unification algorithm is implemented as a procedure that takes as inputs two patterns and a frame and returns either the extended frame or the symbol `failed`. The unifier is like the pattern matcher except that it is symmetrical -- variables are allowed on both sides of the match. `Unify-match` is basically the same as `pattern-match`, except that there is extra code (marked ``***`` below) to handle the case where the object on the right side of the match is a variable.
+
+[source,python]
+----
+def unify_match(p1, p2, frame):
+    if frame == 'failed':
+        return 'failed'
+    elif p1 == p2:
+        return frame
+    elif is_var(p1):
+        return extend_if_possible(p1, p2, frame)
+    elif is_var(p2): # ***
+        return extend_if_possible(p2, p1, frame)
+    elif is_pair(p1) and is_pair(p2):
+        return unify_match(
+            cdr(p1),
+            cdr(p2),
+            unify_match(car(p1), car(p2), frame)
+        )
+    else:
+        return 'failed'
+----
+
+In unification, as in one-sided pattern matching, we want to accept a proposed extension of the frame only if it is consistent with existing bindings. The procedure `extend-if-possible` used in unification is the same as the `extend-if-consistent` used in pattern matching except for two special checks, marked ``***`` in the program below. In the first case, if the variable we are trying to match is not bound, but the value we are trying to match it with is itself a (different) variable, it is necessary to check to see if the value is bound, and if so, to match its value. If both parties to the match are unbound, we may bind either to the other.
+
+The second check deals with attempts to bind a variable to a pattern that includes that variable. Such a situation can occur whenever a variable is repeated in both patterns. Consider, for example, unifying the two patterns `(?x ?x)` and `(?y <expression involving ?y>)` in a frame where both `?x` and `?y` are unbound. First `?x` is matched against `?y`, making a binding of `?x` to `?y`. Next, the same `?x` is matched against the given expression involving `?y`. Since `?x` is already bound to `?y`, this results in matching `?y` against the expression. If we think of the unifier as finding a set of values for the pattern variables that make the patterns the same, then these patterns imply instructions to find a `?y` such that `?y` is equal to the expression involving `?y`. There is no general method for solving such equations, so we reject such bindings; these cases are recognized by the predicate `depends-on?`.footnote:[In general, unifying `?y` with an expression involving `?y` would require our being able to find a fixed point of the equation `?y` = _<expression involving ?y>_. It is sometimes possible to syntactically form an expression that appears to be the solution. For example, `?y` = `(f ?y)` seems to have the fixed point `(f (f (f ... )))`, which we can produce by beginning with the expression `(f ?y)` and repeatedly substituting `(f ?y)` for `?y`. Unfortunately, not every such equation has a meaningful fixed point. The issues that arise here are similar to the issues of manipulating infinite series in mathematics. For example, we know that 2 is the solution to the equation _y_ = 1 + _y_/2. Beginning with the expression 1 + _y_/2 and repeatedly substituting 1 + _y_/2 for _y_ gives _1 + (1 + y/2)/2 = 1 + 1/2 + y/4 ..._, which leads to _1 + 1/2 + 1/4 + ... = 2_. However, if we try the same manipulation beginning with the observation that -1 is the solution to the equation _y_ = 1 + 2_y_, we obtain _1 + 2(1 + 2y) = 1 + 2 + 4y ..._, which leads to _1 + 2 + 4 + ..._ Although the formal manipulations used in deriving these two equations are identical, the first result is a valid assertion about infinite series but the second is not. Similarly, for our unification results, reasoning with an arbitrary syntactically constructed expression may lead to errors.] On the other hand, we do not want to reject attempts to bind a variable to itself. For example, consider unifying `(?x ?x)` and `(?y ?y)`. The second attempt to bind `?x` to `?y` matches `?y` (the stored value of `?x`) against `?y` (the new value of `?x`). This is taken care of by the `equal?` clause of `unify-match`.
+
+[source,python]
+----
+def extend_if_possible(var, val, frame):
+    binding = binding_in_frame(var, frame)
+    if binding:
+        return unify_match(binding_value(binding), val, frame)
+    elif is_var(val): # ***
+        binding = binding_in_frame(val, frame)
+        if binding:
+            return unify_match(var, binding_value(binding), frame)
+        else:
+            return extend(var, val, frame)
+    elif depends_on(val, var, frame): # ***
+        return 'failed'
+    else:
+        return extend(var, val, frame)
+----
+
+`Depends-on?` is a predicate that tests whether an expression proposed to be the value of a pattern variable depends on the variable. This must be done relative to the current frame because the expression may contain occurrences of a variable that already has a value that depends on our test variable. The structure of `depends-on?` is a simple recursive tree walk in which we substitute for the values of variables whenever necessary.
+
+[source,python]
+----
+def depends_on(exp, var, frame):
+    def tree_walk(e):
+        if is_var(e):
+            if var == e:
+                return True
+            else:
+                b = binding_in_frame(e, frame)
+                if b:
+                    return tree_walk(binding_value(b))
+                else:
+                    return False
+        elif is_pair(e):
+            return tree_walk(car(e)) or tree_walk(cdr(e))
+        else:
+            return False
+            
+    return tree_walk(exp)
+----
+
+[[_sec_4.4.4.5]]
+=== Maintaining the Data Base
+
+One important problem in designing logic programming languages is that of arranging things so that as few irrelevant data-base entries as possible are examined when checking a pattern against the data base. We can solve this problem in the query system by using the `fetch-assertions` procedure used in `find-assertions` (section <<_sec_4.4.4.3>>) and the `fetch-rules` procedure used in `apply-rules` (section <<_sec_4.4.4.4>>). These procedures take a pattern and a frame call the appropriate stream-retrieval mechanism:
+
+[source,python]
+----
+def fetch_assertions(pattern, frame):
+    if use_index(pattern):
+        return get_indexed_assertions(pattern)
+    else:
+        return get_all_assertions()
+
+def get_all_assertions():
+    return THE_ASSERTIONS
+
+def get_indexed_assertions(pattern):
+    return get_stream(index_key_of(pattern), 'assertion-stream')
+
+def get_stream(key1, key2):
+    s = get(key1, key2)
+    return s if s else the_empty_stream
+----
+
+[source,python]
+----
+def fetch_rules(pattern, frame):
+    if use_index(pattern):
+        return get_indexed_rules(pattern)
+    else:
+        return get_all_rules()
+
+def get_all_rules():
+    return THE_RULES
+
+def get_indexed_rules(pattern):
+    # stream_append is standard stream append
+    return stream_append(
+        get_stream(index_key_of(pattern), 'rule-stream'),
+        get_stream('?', 'rule-stream')
+    )
+----
+
+`Get-all-assertions` and `get-all-rules` simply return streams containing all the assertions and rules stored in the data base. `Get-indexed-assertions` and `get-indexed-rules` return streams containing subsets of the data-base entries. `Get-indexed-rules` returns a stream containing all rules whose conclusions match the pattern argument, plus all rules whose conclusions range over any pattern at all (i.e., rules whose conclusions are variables).
+
+`Add-rule-or-assertion!` calls `add-assertion!` or `add-rule!` to store the data-base entry in the global data structures `THE-ASSERTIONS` and `THE-RULES` (which are streams) and also calls `store-assertion-in-index!` or `store-rule-in-index!` to add the entry to the index.
+
+[source,python]
+----
+def add_rule_or_assertion(assertion):
+    if is_rule(assertion):
+        add_rule(assertion)
+    else:
+        add_assertion(assertion)
+
+def add_assertion(assertion):
+    store_assertion_in_index(assertion)
+    global THE_ASSERTIONS
+    # Convert assertion to singleton stream and append, 
+    # OR simpler: cons_stream(assertion, THE_ASSERTIONS)
+    THE_ASSERTIONS = cons_stream(assertion, THE_ASSERTIONS)
+    return 'ok'
+
+def add_rule(rule):
+    store_rule_in_index(rule)
+    global THE_RULES
+    THE_RULES = cons_stream(rule, THE_RULES)
+    return 'ok'
+----
+
+To implement the indexing, we use the `get` and `put` procedures, which were introduced in section <<_sec_2.3.3>>. The string used as the key for storing a rule or assertion in the table is the ``car`` of the assertion or the ``car`` of the conclusion of the rule. Pattern variables are stored as keys under the symbol `?`.
+
+[source,python]
+----
+def store_assertion_in_index(assertion):
+    if indexable(assertion):
+        key = index_key_of(assertion)
+        current_stream = get_stream(key, 'assertion-stream')
+        put(key, 'assertion-stream',
+            cons_stream(assertion, current_stream))
+
+def store_rule_in_index(rule):
+    pattern = conclusion(rule)
+    if indexable(pattern):
+        key = index_key_of(pattern)
+        current_stream = get_stream(key, 'rule-stream')
+        put(key, 'rule-stream',
+            cons_stream(rule, current_stream))
+
+def indexable(pat):
+    return is_pair(pat) or is_var(pat)
+
+def index_key_of(pat):
+    return car(pat)
+
+def use_index(pat):
+    return is_constant_symbol(car(pat))
+----
+
+[[_thm_4.70]]
+*Exercise 4.70.* What is the purpose of the `let` bindings in the procedures `add-assertion!` and `add-rule!`? What is wrong with the following implementation of `add-assertion!`? (Hint: Recall the definition of `cons-stream`.)
+
+[source,python]
+----
+def add_assertion(assertion):
+    store_assertion_in_index(assertion)
+    # The erroneous version:
+    # THE_ASSERTIONS = cons_stream(assertion, THE_ASSERTIONS)
+    # In Scheme, set! THE-ASSERTIONS (cons-stream assertion THE-ASSERTIONS)
+    # creates a self-referential promise if not careful about evaluation order or delay.
+    pass
+----
+
+[[_sec_4.4.4.6]]
+=== Stream Operations
+
+The query system uses a few stream operations that were not presented in chapter 3. `Stream-append-delayed` and `interleave-delayed` are just like `stream-append` and `interleave` (section <<_sec_3.5.3>>), except that they take a delayed argument (like the `integral` procedure in section <<_sec_3.5.4>>). This postpones looping in some cases (see exercise <<_thm_4.71>>).
+
+[source,python]
+----
+def stream_append_delayed(s1, delayed_s2):
+    if stream_null(s1):
+        return delayed_s2() # Force the delayed stream
+    else:
+        return cons_stream(
+            stream_car(s1),
+            stream_append_delayed(stream_cdr(s1), delayed_s2)
+        )
+
+def interleave_delayed(s1, delayed_s2):
+    if stream_null(s1):
+        return delayed_s2()
+    else:
+        return cons_stream(
+            stream_car(s1),
+            interleave_delayed(delayed_s2(), lambda: stream_cdr(s1))
+        )
+----
+
+`Stream-flatmap`, which is used throughout the query evaluator to map a procedure over a stream of frames and combine the resulting streams of frames, is the stream analog of the `flatmap` procedure introduced in section <<_sec_2.2.3>>. Unlike ordinary `flatmap`, however, we accumulate the streams using an interleaving process, rather than simply appending them. This keeps infinite streams of assertions or rules from starving the other parts of the data base.
+
+[source,python]
+----
+def stream_flatmap(proc, s):
+    return flatten_stream(stream_map(proc, s))
+
+def flatten_stream(stream):
+    if stream_null(stream):
+        return the_empty_stream
+    else:
+        return interleave_delayed(
+            stream_car(stream),
+            lambda: flatten_stream(stream_cdr(stream))
+        )
+----
+
+The procedure `singleton-stream` takes a single element and creates a stream in which that element is the only item.
+
+[source,python]
+----
+def singleton_stream(x):
+    return cons_stream(x, the_empty_stream)
+----
+
+[[_sec_4.4.4.7]]
+=== Query Syntax Procedures
+
+Type and contents are used by `qeval` (section <<_sec_4.4.4.2>>).
+
+[source,python]
+----
+def type(exp):
+    if is_pair(exp):
+        return car(exp)
+    else:
+        raise ValueError("Unknown expression TYPE", exp)
+
+def contents(exp):
+    if is_pair(exp):
+        return cdr(exp)
+    else:
+        raise ValueError("Unknown expression CONTENTS", exp)
+----
+
+The following procedures are used by `query-driver-loop` (section <<_sec_4.4.4.1>>):
+
+[source,python]
+----
+def assertion_to_be_added(exp):
+    return type(exp) == 'assert!'
+
+def add_assertion_body(exp):
+    return car(contents(exp))
+----
+
+`empty-conjunction?`, `first-conjunct`, `rest-conjuncts`, `empty-disjunction?`, `first-disjunct`, `rest-disjuncts`, `negated-query`, and `predicate` are used by `conjoin`, `disjoin`, `negate`, and `lisp-value` (section <<_sec_4.4.4.2>>).
+
+[source,python]
+----
+def empty_conjunction(exps): return is_null(exps)
+def first_conjunct(exps): return car(exps)
+def rest_conjuncts(exps): return cdr(exps)
+
+def empty_disjunction(exps): return is_null(exps)
+def first_disjunct(exps): return car(exps)
+def rest_disjuncts(exps): return cdr(exps)
+
+def negated_query(exps): return car(exps)
+def predicate(exps): return car(exps)
+def args(exps): return cdr(exps)
+----
+
+The following procedures are used by `apply-a-rule` (section <<_sec_4.4.4.4>>) to parse rules:
+
+[source,python]
+----
+def is_rule(statement):
+    return is_tagged_list(statement, 'rule')
+
+def conclusion(rule):
+    return cadr(rule)
+
+def rule_body(rule):
+    if is_null(cddr(rule)):
+        return ['always-true']
+    else:
+        return caddr(rule)
+----
+
+`Query-syntax-process` is used by `query-driver-loop` to transform pattern variables into a form internal to the system. We transform a variable such as `?x` into the list `(? x)`.
+
+[source,python]
+----
+def query_syntax_process(exp):
+    def map_over_symbols(exp):
+        if is_pair(exp):
+            return cons(map_over_symbols(car(exp)),
+                        map_over_symbols(cdr(exp)))
+        elif is_symbol(exp): # Assuming we have symbols or strings
+             if exp.startswith('?'):
+                 return expand_question_mark(exp)
+             else:
+                 return exp
+        else:
+            return exp
+    return map_over_symbols(exp)
+
+def expand_question_mark(symbol):
+    # '?' is not strictly a symbol in Python string context
+    # but we handle it as string manipulation.
+    chars = list(symbol)
+    if len(chars) > 1 and chars[0] == '?':
+        var_name = "".join(chars[1:])
+        return ['?', var_name]
+    else:
+        return symbol
+----
+
+`Contract-question-mark` reverses this transformation for printing.
+
+[source,python]
+----
+def contract_question_mark(variable):
+    string_name = cadr(variable)
+    return "?" + str(string_name)
+----
+
+We identify variables, constant symbols, and distinct variables for rule application (renaming) as follows:
+
+[source,python]
+----
+def is_var(exp):
+    return is_pair(exp) and car(exp) == '?'
+
+def is_constant_symbol(exp):
+    return is_symbol(exp)
+
+def new_rule_application_id():
+    global rule_counter
+    rule_counter += 1
+    return rule_counter
+
+rule_counter = 0
+
+def make_new_variable(var, rule_application_id):
+    return cons('?', cons(rule_application_id, cdr(var)))
+----
+
+[[_sec_4.4.4.8]]
+=== Frames and Bindings
+
+Frames are represented as lists of bindings, where each binding is a pair `(variable . value)`.
+
+[source,python]
+----
+def make_binding(variable, value):
+    return cons(variable, value)
+
+def binding_variable(binding):
+    return car(binding)
+
+def binding_value(binding):
+    return cdr(binding)
+
+def binding_in_frame(variable, frame):
+    return assoc(variable, frame)
+
+def extend(variable, value, frame):
+    return cons(make_binding(variable, value), frame)
+----
+
+[[_thm_4.71]]
+*Exercise 4.71.* Louis Reasoner wonders why the `simple-query` and `disjoin` procedures (section <<_sec_4.4.4.2>>) are implemented using explicit `delay` operations, rather than being defined as follows:
+
+[source,python]
+----
+def simple_query(query_pattern, frame_stream):
+    return stream_flatmap(
+        lambda frame: stream_append(
+            find_assertions(query_pattern, frame),
+            apply_rules(query_pattern, frame)
+        ),
+        frame_stream
+    )
+
+def disjoin(disjuncts, frame_stream):
+    if empty_disjunction(disjuncts):
+        return the_empty_stream
+    else:
+        return interleave(
+            qeval(first_disjunct(disjuncts), frame_stream),
+            disjoin(rest_disjuncts(disjuncts), frame_stream)
+        )
+----
+
+Can you give examples of queries where these simpler definitions would lead to undesirable behavior?
+
+[[_thm_4.72]]
+*Exercise 4.72.* Why do `disjoin` and `stream-flatmap` interleave the streams rather than simply append them? Give examples that illustrate why interleaving works better. (Hint: Why did we use `interleave` in section <<_sec_3.5.3>>?)
+
+[[_thm_4.73]]
+*Exercise 4.73.* Why does `flatten-stream` use `delay` explicitly? What would be wrong with the following implementation?
+
+[source,python]
+----
+def flatten_stream(stream):
+    if stream_null(stream):
+        return the_empty_stream
+    else:
+        return interleave(
+            stream_car(stream),
+            flatten_stream(stream_cdr(stream))
+        )
+----
+
+[[_thm_4.74]]
+*Exercise 4.74.* Alyssa P. Hacker proposes to use a simpler version of `stream-flatmap` in `negate`, `lisp-value`, and `find-assertions`. She observes that the procedure that is mapped over the frame stream in these cases always produces either the empty stream or a singleton stream, so no interleaving is needed when combining these streams.
+
+a. Fill in the missing expressions in Alyssa's program.
++
+[source,python]
+----
+def simple_stream_flatmap(proc, s):
+    return simple_flatten(stream_map(proc, s))
+
+def simple_flatten(stream):
+    return stream_map(
+        lambda x: stream_car(x),
+        stream_filter(lambda x: not stream_null(x), stream)
+    )
+----
+
+b. Does the query system's behavior change if we change it in this way?
+
+[[_thm_4.75]]
+*Exercise 4.75.* Implement for the query language a new special form called `unique`. `Unique` should succeed if there is precisely one item in the data base satisfying a specified query. For example,
+
+[source,python]
+----
+['unique', ['job', '?x', ['computer', 'wizard']]]
+----
+
+should print the one-item stream
+
+[source,python]
+----
+['unique', ['job', ['Bitdiddle', 'Ben'], ['computer', 'wizard']]]
+----
+
+since Ben is the only computer wizard, and
+
+[source,python]
+----
+['unique', ['job', '?x', ['computer', 'programmer']]]
+----
+
+should print the empty stream, since there is more than one computer programmer.
+
+[[_thm_4.76]]
+*Exercise 4.76.* Our implementation of `and` as a series combination of queries (figure <<_fig_4.5>>) is elegant, but it is inefficient because in processing the second query of the `and` we must scan the data base for each frame produced by the first query. If the data base has $N$ elements, and a typical query produces a number of output frames proportional to $N$ (say $N/k$), then scanning the data base for each frame produced by the first query will require $N^2/k$ calls to the pattern matcher. Another approach would be to process the two clauses of the `and` separately, then look for all pairs of output frames that are compatible. If each query produces $N/k$ output frames, then this means that we must perform $N^2/k^2$ compatibility checks -- a factor of $k$ fewer than the number of matches required in our current method.
+
+Devise an implementation of `and` that uses this strategy. You must implement a procedure that takes two frames as inputs, checks whether the bindings in the frames are consistent, and, if so, returns a frame that unifies the two sets of bindings.
+
+[[_thm_4.77]]
+*Exercise 4.77.* In section <<_sec_4.4.3>> we saw that `not` and `lisp-value` can cause the query language to give ``wrong'' answers if these filtering operations are applied to frames in which variables are unbound. Devise a way to fix this shortcoming. One idea is to perform the filtering in a ``delayed'' manner by delaying the execution of these checks until enough information has been accumulated to bind variables that are currently unbound.
+
+[[_thm_4.78]]
+*Exercise 4.78.* Redesign the query language as a nondeterministic program to be implemented using the evaluator of section <<_sec_4.3>>, rather than as a stream process. In this approach, each query will produce a single answer (rather than the stream of all answers) and the user can type `try-again` to see more answers. You should find that much of the mechanism we built in this section is subsumed by nondeterministic search and backtracking. You will probably also find, however, that your new query language has subtle differences in behavior from the one implemented here. Can you find examples that illustrate this difference?
+
+[[_thm_4.79]]
+*Exercise 4.79.* When we implemented the Lisp evaluator in section <<_sec_4.1>>, we saw how to use local environments to avoid name conflicts between the parameters of procedures. For example, in evaluating
+
+[source,python]
+----
+def square(x): return x * x
+
+def sum_of_squares(x, y):
+    return square(x) + square(y)
+
+sum_of_squares(3, 4)
+----
+
+there is no confusion between the `x` in `square` and the `x` in `sum-of-squares`, because we evaluate the body of each procedure in an environment that is specially constructed to contain bindings for the local variables. In the query system, we used a different strategy to avoid name conflicts in applying rules. Each time we apply a rule we rename the variables with new names that are guaranteed to be unique. The analogous strategy for the Lisp evaluator would be to substitute away the names of the parameters for the body of a procedure each time we call it. For example, if we call `sum-of-squares` with the parameters `x` and `y`, we might call `square` with the parameters `x-1` and `y-1`. `Square` would be called with `x-1`, so its body `x*x` would be renamed to `x-1*x-1`. This is in fact the strategy that we used in the substitution-model evaluator of section <<_sec_1.1.5>>.
+
+Implement for the query language a rule-application method that uses environments rather than renaming. See if you can build on your environment structure to create constructs in the query language for dealing with large systems, such as the rule analog of block-structured procedures. Can you relate any of this to the problem of making deductions in a context (e.g., ``If I supposed that $P$ were true, then I would be able to deduce $A$ and $B$.'') as a method of problem solving? (This problem is open-ended. A good answer is probably worth a Ph.D.)
+
+

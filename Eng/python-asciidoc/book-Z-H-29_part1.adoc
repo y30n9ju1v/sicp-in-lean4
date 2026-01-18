@@ -1,0 +1,619 @@
+:section: 4.4
+:sectnums:
+:toc: left
+
+[[_sec_4.4]]
+= Logic Programming
+
+In chapter 1 we stressed that computer science deals with imperative (how to) knowledge, whereas mathematics deals with declarative (what is) knowledge. Indeed, programming languages require that the programmer express knowledge in a form that indicates the step-by-step methods for solving particular problems. On the other hand, high-level languages provide, as part of the language implementation, a substantial amount of methodological knowledge that frees the user from concern with numerous details of how a specified computation will progress.
+
+Most programming languages, including Lisp, are organized around computing the values of mathematical functions. Expression-oriented languages (such as Lisp, Fortran, and Algol) capitalize on the ``pun'' that an expression that describes the value of a function may also be interpreted as a means of computing that value. Because of this, most programming languages are strongly biased toward unidirectional computations (computations with well-defined inputs and outputs). There are, however, radically different programming languages that relax this bias. We saw one such example in section <<_sec_3.3.5>>, where the objects of computation were arithmetic constraints. In a constraint system the direction and the order of computation are not so well specified; in carrying out a computation the system must therefore provide more detailed ``how to'' knowledge than would be the case with an ordinary arithmetic computation. This does not mean, however, that the user is released altogether from the responsibility of providing imperative knowledge. There are many constraint networks that implement the same set of constraints, and the user must choose from the set of mathematically equivalent networks a suitable network to specify a particular computation.
+
+The nondeterministic program evaluator of section <<_sec_4.3>> also moves away from the view that programming is about constructing algorithms for computing unidirectional functions. In a nondeterministic language, expressions can have more than one value, and, as a result, the computation is dealing with relations rather than with single-valued functions. Logic programming extends this idea by combining a relational vision of programming with a powerful kind of symbolic pattern matching called _unification_.footnote:[Logic programming has grown out of a long history of research in automatic theorem proving. Early theorem-proving programs could accomplish very little, because they exhaustively searched the space of possible proofs. The major breakthrough that made such a search plausible was the discovery in the early 1960s of the _unification algorithm_ and the _resolution principle_ (Robinson 1965). Resolution was used, for example, by Green and Raphael (1968) (see also Green 1969) as the basis for a deductive question-answering system. During most of this period, researchers concentrated on algorithms that are guaranteed to find a proof if one exists. Such algorithms were difficult to control and to direct toward a proof. Hewitt (1969) recognized the possibility of merging the control structure of a programming language with the operations of a logic-manipulation system, leading to the work in automatic search mentioned in section <<_sec_4.3.1>> (footnote 47). At the same time that this was being done, Colmerauer, in Marseille, was developing rule-based systems for manipulating natural language (see Colmerauer et al. 1973). He invented a programming language called Prolog for representing those rules. Kowalski (1973; 1979), in Edinburgh, recognized that execution of a Prolog program could be interpreted as proving theorems (using a proof technique called linear Horn-clause resolution). The merging of the last two strands led to the logic-programming movement. Thus, in assigning credit for the development of logic programming, the French can point to Prolog's genesis at the University of Marseille, while the British can highlight the work at the University of Edinburgh. According to people at MIT, logic programming was developed by these groups in an attempt to figure out what Hewitt was talking about in his brilliant but impenetrable Ph.D. thesis. For a history of logic programming, see Robinson 1983.]
+
+This approach, when it works, can be a very powerful way to write programs. Part of the power comes from the fact that a single ``what is'' fact can be used to solve a number of different problems that would have different ``how to'' components. As an example, consider the `append` operation, which takes two lists as arguments and combines their elements to form a single list. In a procedural language such as Lisp, we could define `append` in terms of the basic list constructor `cons`, as we did in section <<_sec_2.2.1>>:
+
+[source,python]
+----
+def append(x, y):
+    if is_null(x):
+        return y
+    else:
+        return cons(car(x), append(cdr(x), y))
+----
+
+This procedure can be regarded as a translation into Lisp of the following two rules, the first of which covers the case where the first list is empty and the second of which handles the case of a nonempty list, which is a `cons` of two parts:
+
+* For any list `y`, the empty list and `y` `append` to form `y`.
+* For any `u`, `v`, `y`, and `z`, `(cons u v)` and `y` `append` to form `(cons u z)` if `v` and `y` `append` to form `z`.footnote:[To see the correspondence between the rules and the procedure, let `x` in the procedure (where `x` is nonempty) correspond to `(cons u v)` in the rule. Then `z` in the rule corresponds to the `append` of `(cdr x)` and `y`.]
+
+Using the `append` procedure, we can answer questions such as
+
+____
+Find the `append` of `(a b)` and `(c d)`.
+____
+
+But the same two rules are also sufficient for answering the following sorts of questions, which the procedure can't answer:
+
+____
+Find a list `y` that `append`s with `(a b)` to produce `(a b c d)`.
+
+Find all `x` and `y` that `append` to form `(a b c d)`.
+____
+
+In a logic programming language, the programmer writes an `append` ``procedure'' by stating the two rules about `append` given above. ``How to'' knowledge is provided automatically by the interpreter to allow this single pair of rules to be used to answer all three types of questions about `append`.footnote:[This certainly does not relieve the user of the entire problem of how to compute the answer. There are many different mathematically equivalent sets of rules for formulating the `append` relation, only some of which can be turned into effective devices for computing in any direction. In addition, sometimes ``what is'' information gives no clue ``how to'' compute an answer. For example, consider the problem of computing the _y_ such that _y_^2^ = _x_.]
+
+Contemporary logic programming languages (including the one we implement here) have substantial deficiencies, in that their general ``how to'' methods can lead them into spurious infinite loops or other undesirable behavior. Logic programming is an active field of research in computer science.footnote:[Interest in logic programming peaked during the early 80s when the Japanese government began an ambitious project aimed at building superfast computers optimized to run logic programming languages. The speed of such computers was to be measured in LIPS (Logical Inferences Per Second) rather than the usual FLOPS (FLoating-point Operations Per Second). Although the project succeeded in developing hardware and software as originally planned, the international computer industry moved in a different direction. See Feigenbaum and Shrobe 1993 for an overview evaluation of the Japanese project. The logic programming community has also moved on to consider relational programming based on techniques other than simple pattern matching, such as the ability to deal with numerical constraints such as the ones illustrated in the constraint-propagation system of section <<_sec_3.3.5>>.]
+
+Earlier in this chapter we explored the technology of implementing interpreters and described the elements that are essential to an interpreter for a Lisp-like language (indeed, to an interpreter for any conventional language). Now we will apply these ideas to discuss an interpreter for a logic programming language. We call this language the _query language_, because it is very useful for retrieving information from data bases by formulating _queries_, or questions, expressed in the language. Even though the query language is very different from Lisp, we will find it convenient to describe the language in terms of the same general framework we have been using all along: as a collection of primitive elements, together with means of combination that enable us to combine simple elements to create more complex elements and means of abstraction that enable us to regard complex elements as single conceptual units. An interpreter for a logic programming language is considerably more complex than an interpreter for a language like Lisp. Nevertheless, we will see that our query-language interpreter contains many of the same elements found in the interpreter of section <<_sec_4.1>>. In particular, there will be an ``eval'' part that classifies expressions according to type and an ``apply'' part that implements the language's abstraction mechanism (procedures in the case of Lisp, and _rules_ in the case of logic programming). Also, a central role is played in the implementation by a frame data structure, which determines the correspondence between symbols and their associated values. One additional interesting aspect of our query-language implementation is that we make substantial use of streams, which were introduced in chapter 3.
+
+[[_sec_4.4.1]]
+== Deductive Information Retrieval
+
+Logic programming excels in providing interfaces to data bases for information retrieval. The query language we shall implement in this chapter is designed to be used in this way.
+
+In order to illustrate what the query system does, we will show how it can be used to manage the data base of personnel records for Microshaft, a thriving high-technology company in the Boston area. The language provides pattern-directed access to personnel information and can also take advantage of general rules in order to make logical deductions.
+
+=== A sample data base
+
+The personnel data base for Microshaft contains _assertions_ about company personnel. Here is the information about Ben Bitdiddle, the resident computer wizard:
+
+[source,python]
+----
+assert_entry(['address', ['Bitdiddle', 'Ben'], ['Slumerville', ['Ridge', 'Road'], 10]])
+assert_entry(['job', ['Bitdiddle', 'Ben'], ['computer', 'wizard']])
+assert_entry(['salary', ['Bitdiddle', 'Ben'], 60000])
+----
+
+Each assertion is a list (in this case a triple) whose elements can themselves be lists.
+
+As resident wizard, Ben is in charge of the company's computer division, and he supervises two programmers and one technician. Here is the information about them:
+
+[source,python]
+----
+assert_entry(['address', ['Hacker', 'Alyssa', 'P'], ['Cambridge', ['Mass', 'Ave'], 78]])
+assert_entry(['job', ['Hacker', 'Alyssa', 'P'], ['computer', 'programmer']])
+assert_entry(['salary', ['Hacker', 'Alyssa', 'P'], 40000])
+assert_entry(['supervisor', ['Hacker', 'Alyssa', 'P'], ['Bitdiddle', 'Ben']])
+
+assert_entry(['address', ['Fect', 'Cy', 'D'], ['Cambridge', ['Ames', 'Street'], 3]])
+assert_entry(['job', ['Fect', 'Cy', 'D'], ['computer', 'programmer']])
+assert_entry(['salary', ['Fect', 'Cy', 'D'], 35000])
+assert_entry(['supervisor', ['Fect', 'Cy', 'D'], ['Bitdiddle', 'Ben']])
+
+assert_entry(['address', ['Tweakit', 'Lem', 'E'], ['Boston', ['Bay', 'State', 'Road'], 22]])
+assert_entry(['job', ['Tweakit', 'Lem', 'E'], ['computer', 'technician']])
+assert_entry(['salary', ['Tweakit', 'Lem', 'E'], 25000])
+assert_entry(['supervisor', ['Tweakit', 'Lem', 'E'], ['Bitdiddle', 'Ben']])
+----
+
+There is also a programmer trainee, who is supervised by Alyssa:
+
+[source,python]
+----
+assert_entry(['address', ['Reasoner', 'Louis'], ['Slumerville', ['Pine', 'Tree', 'Road'], 80]])
+assert_entry(['job', ['Reasoner', 'Louis'], ['computer', 'programmer', 'trainee']])
+assert_entry(['salary', ['Reasoner', 'Louis'], 30000])
+assert_entry(['supervisor', ['Reasoner', 'Louis'], ['Hacker', 'Alyssa', 'P']])
+----
+
+All of these people are in the computer division, as indicated by the word `computer` as the first item in their job descriptions.
+
+Ben is a high-level employee. His supervisor is the company's big wheel himself:
+
+[source,python]
+----
+assert_entry(['supervisor', ['Bitdiddle', 'Ben'], ['Warbucks', 'Oliver']])
+assert_entry(['address', ['Warbucks', 'Oliver'], ['Swellesley', ['Top', 'Heap', 'Road']]])
+assert_entry(['job', ['Warbucks', 'Oliver'], ['administration', 'big', 'wheel']])
+assert_entry(['salary', ['Warbucks', 'Oliver'], 150000])
+----
+
+Besides the computer division supervised by Ben, the company has an accounting division, consisting of a chief accountant and his assistant:
+
+[source,python]
+----
+assert_entry(['address', ['Scrooge', 'Eben'], ['Weston', ['Shady', 'Lane'], 10]])
+assert_entry(['job', ['Scrooge', 'Eben'], ['accounting', 'chief', 'accountant']])
+assert_entry(['salary', ['Scrooge', 'Eben'], 75000])
+assert_entry(['supervisor', ['Scrooge', 'Eben'], ['Warbucks', 'Oliver']])
+
+assert_entry(['address', ['Cratchet', 'Robert'], ['Allston', ['N', 'Harvard', 'Street'], 16]])
+assert_entry(['job', ['Cratchet', 'Robert'], ['accounting', 'scrivener']])
+assert_entry(['salary', ['Cratchet', 'Robert'], 18000])
+assert_entry(['supervisor', ['Cratchet', 'Robert'], ['Scrooge', 'Eben']])
+----
+
+There is also a secretary for the big wheel:
+
+[source,python]
+----
+assert_entry(['address', ['Aull', 'DeWitt'], ['Slumerville', ['Onion', 'Square'], 5]])
+assert_entry(['job', ['Aull', 'DeWitt'], ['administration', 'secretary']])
+assert_entry(['salary', ['Aull', 'DeWitt'], 25000])
+assert_entry(['supervisor', ['Aull', 'DeWitt'], ['Warbucks', 'Oliver']])
+----
+
+The data base also contains assertions about which kinds of jobs can be done by people holding other kinds of jobs. For instance, a computer wizard can do the jobs of both a computer programmer and a computer technician:
+
+[source,python]
+----
+assert_entry(['can-do-job', ['computer', 'wizard'], ['computer', 'programmer']])
+assert_entry(['can-do-job', ['computer', 'wizard'], ['computer', 'technician']])
+----
+
+A computer programmer could fill in for a trainee:
+
+[source,python]
+----
+assert_entry(['can-do-job', ['computer', 'programmer'],
+              ['computer', 'programmer', 'trainee']])
+----
+
+Also, as is well known,
+
+[source,python]
+----
+assert_entry(['can-do-job', ['administration', 'secretary'],
+              ['administration', 'big', 'wheel']])
+----
+
+=== Simple queries
+
+The query language allows users to retrieve information from the data base by posing queries in response to the system's prompt. For example, to find all computer programmers one can say
+
+[source,python]
+----
+# ;;; Query input:
+['job', '?x', ['computer', 'programmer']]
+----
+
+The system will respond with the following items:
+
+[source,python]
+----
+# ;;; Query results:
+['job', ['Hacker', 'Alyssa', 'P'], ['computer', 'programmer']]
+['job', ['Fect', 'Cy', 'D'], ['computer', 'programmer']]
+----
+
+The input query specifies that we are looking for entries in the data base that match a certain _pattern_. In this example, the pattern specifies entries consisting of three items, of which the first is the literal symbol `job`, the second can be anything, and the third is the literal list `(computer programmer)`. The ``anything'' that can be the second item in the matching list is specified by a _pattern variable_, `?x`. The general form of a pattern variable is a symbol, taken to be the name of the variable, preceded by a question mark. We will see below why it is useful to specify names for pattern variables rather than just putting `?` into patterns to represent ``anything.'' The system responds to a simple query by showing all entries in the data base that match the specified pattern.
+
+A pattern can have more than one variable. For example, the query
+
+[source,python]
+----
+['address', '?x', '?y']
+----
+
+will list all the employees' addresses.
+
+A pattern can have no variables, in which case the query simply determines whether that pattern is an entry in the data base. If so, there will be one match; if not, there will be no matches.
+
+The same pattern variable can appear more than once in a query, specifying that the same ``anything'' must appear in each position. This is why variables have names. For example,
+
+[source,python]
+----
+['supervisor', '?x', '?x']
+----
+
+finds all people who supervise themselves (though there are no such assertions in our sample data base).
+
+The query
+
+[source,python]
+----
+['job', '?x', ['computer', '?type']]
+----
+
+matches all job entries whose third item is a two-element list whose first item is `computer`:
+
+[source,python]
+----
+['job', ['Bitdiddle', 'Ben'], ['computer', 'wizard']]
+['job', ['Hacker', 'Alyssa', 'P'], ['computer', 'programmer']]
+['job', ['Fect', 'Cy', 'D'], ['computer', 'programmer']]
+['job', ['Tweakit', 'Lem', 'E'], ['computer', 'technician']]
+----
+
+This same pattern does _not_ match
+
+[source,python]
+----
+['job', ['Reasoner', 'Louis'], ['computer', 'programmer', 'trainee']]
+----
+
+because the third item in the entry is a list of three elements, and the pattern's third item specifies that there should be two elements. If we wanted to change the pattern so that the third item could be any list beginning with `computer`, we could specifyfootnote:[This uses the dotted-tail notation introduced in exercise <<_thm_2.20>>.]
+
+[source,python]
+----
+['job', '?x', Pair('computer', '?type')]
+----
+
+For example,
+
+[source,python]
+----
+Pair('computer', '?type')
+----
+
+matches the data
+
+[source,python]
+----
+['computer', 'programmer', 'trainee']
+----
+
+with `?type` as the list `(programmer trainee)`. It also matches the data
+
+[source,python]
+----
+['computer', 'programmer']
+----
+
+with `?type` as the list `(programmer)`, and matches the data
+
+[source,python]
+----
+['computer']
+----
+
+with `?type` as the empty list `()`.
+
+We can describe the query language's processing of simple queries as follows:
+
+* The system finds all assignments to variables in the query pattern that _satisfy_ the pattern -- that is, all sets of values for the variables such that if the pattern variables are _instantiated with_ (replaced by) the values, the result is in the data base.
+
+* The system responds to the query by listing all instantiations of the query pattern with the variable assignments that satisfy it.
+
+Note that if the pattern has no variables, the query reduces to a determination of whether that pattern is in the data base. If so, the empty assignment, which assigns no values to variables, satisfies that pattern for that data base.
+
+[[_thm_4.55]]
+*Exercise 4.55.* Give simple queries that retrieve the following information from the data base:
+
+a. all people supervised by Ben Bitdiddle;
+
+b. the names and jobs of all people in the accounting division;
+
+c. the names and addresses of all people who live in Slumerville.
+
+=== Compound queries
+
+Simple queries form the primitive operations of the query language. In order to form compound operations, the query language provides means of combination. One thing that makes the query language a logic programming language is that the means of combination mirror the means of combination used in forming logical expressions: `and`, `or`, and `not`. (Here `and`, `or`, and `not` are not the Lisp primitives, but rather operations built into the query language.)
+
+We can use `and` as follows to find the addresses of all the computer programmers:
+
+[source,python]
+----
+['and', ['job', '?person', ['computer', 'programmer']],
+        ['address', '?person', '?where']]
+----
+
+The resulting output is
+
+[source,python]
+----
+['and', ['job', ['Hacker', 'Alyssa', 'P'], ['computer', 'programmer']],
+        ['address', ['Hacker', 'Alyssa', 'P'], ['Cambridge', ['Mass', 'Ave'], 78]]]
+['and', ['job', ['Fect', 'Cy', 'D'], ['computer', 'programmer']],
+        ['address', ['Fect', 'Cy', 'D'], ['Cambridge', ['Ames', 'Street'], 3]]]
+----
+
+In general,
+
+[source,python]
+----
+['and', <query_1>, <query_2>, ..., <query_n>]
+----
+
+is satisfied by all sets of values for the pattern variables that simultaneously satisfy `<query_1> ... <query_n>`.
+
+As for simple queries, the system processes a compound query by finding all assignments to the pattern variables that satisfy the query, then displaying instantiations of the query with those values.
+
+Another means of constructing compound queries is through `or`. For example,
+
+[source,python]
+----
+['or', ['supervisor', '?x', ['Bitdiddle', 'Ben']],
+       ['supervisor', '?x', ['Hacker', 'Alyssa', 'P']]]
+----
+
+will find all employees supervised by Ben Bitdiddle or Alyssa P. Hacker:
+
+[source,python]
+----
+['or', ['supervisor', ['Hacker', 'Alyssa', 'P'], ['Bitdiddle', 'Ben']],
+       ['supervisor', ['Hacker', 'Alyssa', 'P'], ['Hacker', 'Alyssa', 'P']]]
+['or', ['supervisor', ['Fect', 'Cy', 'D'], ['Bitdiddle', 'Ben']],
+       ['supervisor', ['Fect', 'Cy', 'D'], ['Hacker', 'Alyssa', 'P']]]
+# ... and so on
+----
+
+In general,
+
+[source,python]
+----
+['or', <query_1>, <query_2>, ..., <query_n>]
+----
+
+is satisfied by all sets of values for the pattern variables that satisfy at least one of `<query_1> ... <query_n>`.
+
+Compound queries can also be formed with `not`. For example,
+
+[source,python]
+----
+['and', ['supervisor', '?x', ['Bitdiddle', 'Ben']],
+        ['not', ['job', '?x', ['computer', 'programmer']]]]
+----
+
+finds all people supervised by Ben Bitdiddle who are not computer programmers. In general,
+
+[source,python]
+----
+['not', <query_1>]
+----
+
+is satisfied by all assignments to the pattern variables that do not satisfy `<query_1>`.footnote:[Actually, this description of `not` is valid only for simple cases. The real behavior of `not` is more complex. We will examine `not`'s peculiarities in sections <<_sec_4.4.2>> and <<_sec_4.4.3>>.]
+
+The final combining form is called `lisp-value`. When `lisp-value` is the first element of a pattern, it specifies that the next element is a Lisp predicate to be applied to the rest of the (instantiated) elements as arguments. In general,
+
+[source,python]
+----
+['lisp-value', <predicate>, <arg_1>, ..., <arg_n>]
+----
+
+will be satisfied by assignments to the pattern variables for which the `<predicate>` applied to the instantiated `<arg_1> ... <arg_n>` is true. For example, to find all people whose salary is greater than $30,000 we could writefootnote:[`Lisp-value` should be used only to perform an operation not provided in the query language. In particular, it should not be used to test equality (since that is what the matching in the query language is designed to do) or inequality (since that can be done with the `same` rule shown below).]
+
+[source,python]
+----
+['and', ['salary', '?person', '?amount'],
+        ['lisp-value', '>', '?amount', 30000]]
+----
+
+[[_thm_4.56]]
+*Exercise 4.56.* Formulate compound queries that retrieve the following information:
+
+a. the names of all people who are supervised by Ben Bitdiddle, together with their addresses;
+
+b. all people whose salary is less than Ben Bitdiddle's, together with their salary and Ben Bitdiddle's salary;
+
+c. all people who are supervised by someone who is not in the computer division, together with the supervisor's name and job.
+
+=== Rules
+
+In addition to primitive queries and compound queries, the query language provides means for abstracting queries. These are given by _rules_. The rule
+
+[source,python]
+----
+Rule(['lives-near', '?person-1', '?person-2'],
+     ['and', ['address', '?person-1', Pair('?town', '?rest-1')],
+             ['address', '?person-2', Pair('?town', '?rest-2')],
+             ['not', ['same', '?person-1', '?person-2']]])
+----
+
+specifies that two people live near each other if they live in the same town. The final `not` clause prevents the rule from saying that all people live near themselves. The `same` relation is defined by a very simple rule:footnote:[Notice that we do not need `same` in order to make two things be the same: We just use the same pattern variable for each -- in effect, we have one thing instead of two things in the first place. For example, see `?town` in the `lives-near` rule and `?middle-manager` in the `wheel` rule below. `Same` is useful when we want to force two things to be different, such as `?person-1` and `?person-2` in the `lives-near` rule. Although using the same pattern variable in two parts of a query forces the same value to appear in both places, using different pattern variables does not force different values to appear. (The values assigned to different pattern variables may be the same or different.)]
+
+[source,python]
+----
+Rule(['same', '?x', '?x'])
+----
+
+The following rule declares that a person is a ``wheel'' in an organization if he supervises someone who is in turn a supervisor:
+
+[source,python]
+----
+Rule(['wheel', '?person'],
+     ['and', ['supervisor', '?middle-manager', '?person'],
+             ['supervisor', '?x', '?middle-manager']])
+----
+
+The general form of a rule is
+
+[source,python]
+----
+Rule(<conclusion>, <body>)
+----
+
+where `<conclusion>` is a pattern and `<body>` is any query.footnote:[We will also allow rules without bodies, as in `same`, and we will interpret such a rule to mean that the rule conclusion is satisfied by any values of the variables.] We can think of a rule as representing a large (even infinite) set of assertions, namely all instantiations of the rule conclusion with variable assignments that satisfy the rule body. When we described simple queries (patterns), we said that an assignment to variables satisfies a pattern if the instantiated pattern is in the data base. But the pattern needn't be explicitly in the data base as an assertion. It can be an implicit assertion implied by a rule. For example, the query
+
+[source,python]
+----
+['lives-near', '?x', ['Bitdiddle', 'Ben']]
+----
+
+results in
+
+[source,python]
+----
+['lives-near', ['Reasoner', 'Louis'], ['Bitdiddle', 'Ben']]
+['lives-near', ['Aull', 'DeWitt'], ['Bitdiddle', 'Ben']]
+----
+
+To find all computer programmers who live near Ben Bitdiddle, we can ask
+
+[source,python]
+----
+['and', ['job', '?x', ['computer', 'programmer']],
+        ['lives-near', '?x', ['Bitdiddle', 'Ben']]]
+----
+
+As in the case of compound procedures, rules can be used as parts of other rules (as we saw with the `lives-near` rule above) or even be defined recursively. For instance, the rule
+
+[source,python]
+----
+Rule(['outranked-by', '?staff-person', '?boss'],
+     ['or', ['supervisor', '?staff-person', '?boss'],
+            ['and', ['supervisor', '?staff-person', '?middle-manager'],
+                    ['outranked-by', '?middle-manager', '?boss']]])
+----
+
+says that a staff person is outranked by a boss in the organization if the boss is the person's supervisor or (recursively) if the person's supervisor is outranked by the boss.
+
+[[_thm_4.57]]
+*Exercise 4.57.* Define a rule that says that person 1 can replace person 2 if either person 1 does the same job as person 2 or someone who does person 1's job can also do person 2's job, and if person 1 and person 2 are not the same person. Using your rule, give queries that find the following:
+
+a. all people who can replace Cy D. Fect;
+
+b. all people who can replace someone who is being paid more than they are, together with the two salaries.
+
+[[_thm_4.58]]
+*Exercise 4.58.* Define a rule that says that a person is a ``big shot'' in a division if the person works in the division but does not have a supervisor who works in the division.
+
+[[_thm_4.59]]
+*Exercise 4.59.* Ben Bitdiddle has missed one meeting too many. Fearing that his habit of forgetting meetings could cost him his job, Ben decides to do something about it. He adds all the weekly meetings of the firm to the Microshaft data base by asserting the following:
+
+[source,python]
+----
+assert_entry(['meeting', 'accounting', ['Monday', '9am']])
+assert_entry(['meeting', 'administration', ['Monday', '10am']])
+assert_entry(['meeting', 'computer', ['Wednesday', '3pm']])
+assert_entry(['meeting', 'administration', ['Friday', '1pm']])
+----
+
+Each of the above assertions is for a meeting of an entire division. Ben also adds an entry for the company-wide meeting that spans all the divisions. All of the company's employees attend this meeting.
+
+[source,python]
+----
+assert_entry(['meeting', 'whole-company', ['Wednesday', '4pm']])
+----
+
+a. On Friday morning, Ben wants to query the data base for all the meetings that occur that day. What query should he use?
+
+b. Alyssa P. Hacker is unimpressed. She thinks it would be much more useful to be able to ask for her meetings by specifying her name. So she designs a rule that says that a person's meetings include all `whole-company` meetings plus all meetings of that person's division. Fill in the body of Alyssa's rule.
++
+[source,python]
+----
+Rule(['meeting-time', '?person', '?day-and-time'],
+     <rule-body>)
+----
+
+c. Alyssa arrives at work on Wednesday morning and wonders what meetings she has to attend that day. Having defined the above rule, what query should she make to find this out?
+
+[[_thm_4.60]]
+*Exercise 4.60.* By giving the query
+
+[source,python]
+----
+['lives-near', '?person', ['Hacker', 'Alyssa', 'P']]
+----
+
+Alyssa P. Hacker is able to find people who live near her, with whom she can ride to work. On the other hand, when she tries to find all pairs of people who live near each other by querying
+
+[source,python]
+----
+['lives-near', '?person-1', '?person-2']
+----
+
+she notices that each pair of people who live near each other is listed twice; for example,
+
+[source,python]
+----
+['lives-near', ['Hacker', 'Alyssa', 'P'], ['Fect', 'Cy', 'D']]
+['lives-near', ['Fect', 'Cy', 'D'], ['Hacker', 'Alyssa', 'P']]
+----
+
+Why does this happen? Is there a way to find a list of people who live near each other, in which each pair appears only once? Explain.
+
+=== Logic as programs
+
+We can regard a rule as a kind of logical implication: _If_ an assignment of values to pattern variables satisfies the body, _then_ it satisfies the conclusion. Consequently, we can regard the query language as having the ability to perform _logical deductions_ based upon the rules. As an example, consider the `append` operation described at the beginning of section <<_sec_4.4>>. As we said, `append` can be characterized by the following two rules:
+
+* For any list `y`, the empty list and `y` `append` to form `y`.
+* For any `u`, `v`, `y`, and `z`, `(cons u v)` and `y` `append` to form `(cons u z)` if `v` and `y` `append` to form `z`.
+
+To express this in our query language, we define two rules for a relation
+
+[source,python]
+----
+['append-to-form', 'x', 'y', 'z']
+----
+
+which we can interpret to mean ```x` and `y` `append` to form `z`'':
+
+[source,python]
+----
+Rule(['append-to-form', [], '?y', '?y'])
+Rule(['append-to-form', Pair('?u', '?v'), '?y', Pair('?u', '?z')],
+     ['append-to-form', '?v', '?y', '?z'])
+----
+
+The first rule has no body, which means that the conclusion holds for any value of `?y`. Note how the second rule makes use of dotted-tail notation to name the `car` and `cdr` of a list.
+
+Given these two rules, we can formulate queries that compute the `append` of two lists:
+
+[source,python]
+----
+# ;;; Query input:
+['append-to-form', ['a', 'b'], ['c', 'd'], '?z']
+# ;;; Query results:
+['append-to-form', ['a', 'b'], ['c', 'd'], ['a', 'b', 'c', 'd']]
+----
+
+What is more striking, we can use the same rules to ask the question ``Which list, when `append`ed to `(a b)`, yields `(a b c d)`?'' This is done as follows:
+
+[source,python]
+----
+# ;;; Query input:
+['append-to-form', ['a', 'b'], '?y', ['a', 'b', 'c', 'd']]
+# ;;; Query results:
+['append-to-form', ['a', 'b'], ['c', 'd'], ['a', 'b', 'c', 'd']]
+----
+
+We can also ask for all pairs of lists that `append` to form `(a b c d)`:
+
+[source,python]
+----
+# ;;; Query input:
+['append-to-form', '?x', '?y', ['a', 'b', 'c', 'd']]
+# ;;; Query results:
+['append-to-form', [], ['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd']]
+['append-to-form', ['a'], ['b', 'c', 'd'], ['a', 'b', 'c', 'd']]
+['append-to-form', ['a', 'b'], ['c', 'd'], ['a', 'b', 'c', 'd']]
+# ... and so on
+----
+
+The query system may seem to exhibit quite a bit of intelligence in using the rules to deduce the answers to the queries above. Actually, as we will see in the next section, the system is following a well-determined algorithm in unraveling the rules. Unfortunately, although the system works impressively in the `append` case, the general methods may break down in more complex cases, as we will see in section <<_sec_4.4.3>>.
+
+[[_thm_4.61]]
+*Exercise 4.61.* The following rules implement a `next-to` relation that finds adjacent elements of a list:
+
+[source,python]
+----
+Rule(['?x', 'next-to', '?y', 'in', Pair('?x', Pair('?y', '?u'))])
+
+Rule(['?x', 'next-to', '?y', 'in', Pair('?v', '?z')],
+     ['?x', 'next-to', '?y', 'in', '?z'])
+----
+
+What will the response be to the following queries?
+
+[source,python]
+----
+['?x', 'next-to', '?y', 'in', [1, [2, 3], 4]]
+
+['?x', 'next-to', 1, 'in', [2, 1, 3, 1]]
+----
+
+[[_thm_4.62]]
+*Exercise 4.62.* Define rules to implement the `last-pair` operation of exercise <<_thm_2.17>>, which returns a list containing the last element of a nonempty list. Check your rules on queries such as `(last-pair (3) ?x)`, `(last-pair (1 2 3) ?x)`, and `(last-pair (2 ?x) (3))`. Do your rules work correctly on queries such as `(last-pair ?x (3))` ?
+
+[[_thm_4.63]]
+*Exercise 4.63.* The following data base (see Genesis 4) traces the genealogy of the descendants of Ada back to Adam, by way of Cain:
+
+[source,python]
+----
+assert_entry(['son', 'Adam', 'Cain'])
+assert_entry(['son', 'Cain', 'Enoch'])
+assert_entry(['son', 'Enoch', 'Irad'])
+assert_entry(['son', 'Irad', 'Mehujael'])
+assert_entry(['son', 'Mehujael', 'Methushael'])
+assert_entry(['son', 'Methushael', 'Lamech'])
+assert_entry(['wife', 'Lamech', 'Ada'])
+assert_entry(['son', 'Ada', 'Jabal'])
+assert_entry(['son', 'Ada', 'Jubal'])
+----
+
+
+Formulate rules such as ``If _S_ is the son of _F_, and _F_ is the son of _G_, then _S_ is the grandson of _G_'' and ``If _W_ is the wife of _M_, and _S_ is the son of _W_, then _S_ is the son of _M_'' (which was supposedly more true in biblical times than today) that will enable the query system to find the grandson of Cain; the sons of Lamech; the grandsons of Methushael. (See exercise <<_thm_4.69>> for some rules to deduce more complicated relationships.)
+
+[[_sec_4.4.2]]
