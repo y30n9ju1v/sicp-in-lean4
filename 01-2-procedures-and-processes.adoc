@@ -1,0 +1,653 @@
+[[sec-1-2]]
+=== 프로시저와 그들이 생성하는 프로세스
+
+이제 우리는 프로그래밍의 기본 요소들을 살펴보았습니다. 원시 산술 연산을 사용했고, 이 연산들을 결합했으며, 복합 프로시저를 정의해 추상화했습니다. 하지만 이것만으로는 프로그래밍을 할 줄 안다고 말하기 어렵습니다. 이는 체스에서 말이 움직이는 규칙만 배웠을 뿐 정석이나 전술, 전략은 전혀 모르는 초보자와 같은 처지입니다. 초보 체스 기사처럼 우리는 아직 어떤 수(어떤 프로시저)를 두어야 가치 있는지, 그리고 한 수를 두었을 때(프로시저를 실행했을 때) 어떤 결과가 펼쳐질지 예측할 경험이 부족합니다.
+
+고려 중인 행동의 결과를 머릿속으로 그려 보는 능력은 모든 창조적·공학 활동에서 전문가가 되는 데 결정적입니다. 숙련된 사진가가 노출과 현상 조건에 따라 인화지의 각 영역이 얼마나 어둡게 나올지 미리 가늠하고 역으로 구도와 조명을 설계하듯, 프로그래머도 다양한 프로시저가 생성하는 프로세스의 모습을 시각화할 줄 알아야 원하는 동작을 보이는 프로그램을 믿고 설계할 수 있습니다.
+
+프로시저는 계산 프로세스의 **국소적 전개(__local evolution__)**를 규정하는 패턴입니다. 즉, 프로세스의 각 단계가 이전 단계로부터 어떻게 만들어지는지를 명시합니다. 우리는 이처럼 국소적 전개가 주어진 프로세스의 전체적, 즉 **전역적(__global__)** 거동에 대해 말할 수 있기를 원합니다. 이 절에서는 단순한 프로시저들이 생성하는 대표적인 프로세스 "모양"들을 살펴보고, 이 프로세스들이 중요한 계산 자원인 **시간(__time__)**과 **공간(__space__)**을 어떤 속도로 소비하는지 탐구하겠습니다.
+
+==== 선형 재귀와 반복(Linear Recursion and Iteration)
+
+먼저 계승(__factorial__) 함수를 생각해 봅시다.
+
+[stem]
+++++
+n! = n \cdot (n - 1) \cdot (n - 2) \cdots 3 \cdot 2 \cdot 1
+++++
+
+계승을 계산하는 방법은 여러 가지입니다. 한 가지 방법은 임의의 양의 정수 latexmath:[n]에 대해 latexmath:[n!]이 latexmath:[n]과 latexmath:[(n - 1)!]의 곱이라는 관찰을 이용하는 것입니다.
+
+[stem]
+++++
+n! = n \cdot [(n - 1) \cdot (n - 2) \cdots 3 \cdot 2 \cdot 1] = n \cdot (n - 1)!
+++++
+
+여기에 latexmath:[1! = 1](그리고 latexmath:[0! = 1])이라는 기저 조건을 더하면 이 관찰은 곧바로 Lean 4 프로시저로 번역됩니다.
+
+[source,lean]
+----
+def factorial (n : Nat) : Nat :=
+  if n <= 1 then 1
+  else n * factorial (n - 1)
+----
+
+1.1.5절의 치환 모델을 사용해 이 프로시저가 ``factorial 6``을 계산하는 과정을 따라가 보면 그림 1.3과 같습니다.
+
+.그림 1.3: ``factorial 6``을 계산하는 선형 재귀적 프로세스
+[literal]
+----
+factorial 6
+6 * (factorial 5)
+6 * (5 * (factorial 4))
+6 * (5 * (4 * (factorial 3)))
+6 * (5 * (4 * (3 * (factorial 2))))
+6 * (5 * (4 * (3 * (2 * (factorial 1)))))
+6 * (5 * (4 * (3 * (2 * 1))))
+6 * (5 * (4 * (3 * 2)))
+6 * (5 * (4 * 6))
+6 * (5 * 24)
+6 * 120
+720
+----
+
+이제 계승을 계산하는 다른 관점을 취해 봅시다. 1에 2를 곱하고, 그 결과에 3을 곱하고, 다시 4를 곱하는 식으로 latexmath:[n]에 도달할 때까지 곱해 나가는 규칙을 기술할 수 있습니다. 더 형식적으로는 누적 곱(``product``)과 1부터 latexmath:[n]까지 세어 나가는 카운터(``counter``)를 유지하며, 매 단계마다 다음 규칙에 따라 두 값을 동시에 갱신합니다.
+
+[stem]
+++++
+\text{product} \leftarrow \text{counter} \cdot \text{product}, \qquad \text{counter} \leftarrow \text{counter} + 1
+++++
+
+그리고 ``counter``가 latexmath:[n]을 초과했을 때의 ``product`` 값이 바로 latexmath:[n!]입니다. 이를 Lean 4 프로시저로 작성하면 다음과 같습니다.footnote:[실제 프로그램에서는 1.1.8절에서 배운 블록 구조(``where``)를 사용해 ``factIter``를 내부에 감추는 것이 좋습니다:
+``partial def factorial (n : Nat) : Nat := iter 1 1 where iter (product counter : Nat) : Nat := if counter > n then product else iter (counter * product) (counter + 1)``]
+
+[source,lean]
+----
+partial def factIter (product counter maxCount : Nat) : Nat :=
+  if counter > maxCount then
+    product
+  else
+    factIter (counter * product) (counter + 1) maxCount
+
+def factorialIter (n : Nat) : Nat :=
+  factIter 1 1 n
+----
+
+치환 모델로 ``factorialIter 6``의 계산 과정을 시각화하면 그림 1.4와 같습니다.
+
+.그림 1.4: ``factorialIter 6``을 계산하는 선형 반복적 프로세스
+[literal]
+----
+factorialIter 6
+factIter 1 1 6
+factIter 1 2 6
+factIter 2 3 6
+factIter 6 4 6
+factIter 24 5 6
+factIter 120 6 6
+factIter 720 7 6
+720
+----
+
+두 프로세스를 비교해 봅시다. 두 프로세스는 동일한 수학 함수를 계산하고, 둘 다 latexmath:[n]에 비례하는 단계 수를 거치며 심지어 똑같은 순서로 곱셈을 수행합니다. 하지만 두 프로세스의 **"모양"**은 전혀 다릅니다.
+
+첫 번째 프로세스는 팽창(__expansion__)에 이어 수축(__contraction__)하는 모양을 보입니다. 팽창은 프로세스가 **지연된 연산(__deferred operations__)**의 사슬(여기서는 곱셈의 사슬)을 쌓아 올리면서 발생하고, 수축은 그 연산들이 실제로 수행되면서 발생합니다. 이처럼 지연된 연산의 사슬로 특징지어지는 프로세스를 **재귀적 프로세스(__recursive process__)**라 부릅니다. latexmath:[n!] 계산에서 지연된 연산의 길이와 이를 기억하는 데 필요한 공간은 단계 수와 마찬가지로 latexmath:[n]에 비례해 선형으로 증가합니다. 이러한 프로세스를 **선형 재귀적 프로세스(__linear recursive process__)**라 합니다.
+
+반면 두 번째 프로세스는 커지지도 줄어들지도 않습니다. 어느 시점에서든 우리가 기억해야 할 정보는 고정된 개수의 **상태 변수(__state variables__)**인 ``product``, ``counter``, ``maxCount``의 현재 값뿐입니다. 이처럼 고정된 수의 상태 변수와 상태 갱신 규칙, 종료 검사만으로 전체 상태가 요약되는 프로세스를 **반복적 프로세스(__iterative process__)**라 하며, 단계 수가 latexmath:[n]에 비례하므로 **선형 반복적 프로세스(__linear iterative process__)**라 부릅니다.
+
+반복과 재귀를 대비할 때 **재귀적 프로세스(__recursive process__)**와 **재귀적 프로시저(__recursive procedure__)**를 혼동하지 않도록 주의해야 합니다. 프로시저가 재귀적이라고 말할 때는 그 정의가 문법적으로 자기 자신을 참조한다는 사실을 가리킵니다. 반면 프로세스가 선형 재귀적 혹은 반복적이라고 말할 때는 문법이 아니라 프로세스가 __어떻게 전개되는가__를 가리킵니다. ``factIter``는 문법적으로는 재귀적 프로시저이지만, 그것이 생성하는 프로세스는 분명히 반복적입니다.
+
+실행 환경이 반복적 프로세스를 기술하는 재귀 프로시저를 상수 공간(__constant space__)에서 실행할 수 있을 때, 그 구현을 **꼬리 재귀적(__tail-recursive__)**이라 부릅니다. Lean 4의 컴파일러는 꼬리 호출 최적화(__tail-call optimization__)를 지원하여 ``factIter`` 같은 꼬리 재귀 프로시저를 추가 스택 공간 없이 기계 수준의 반복 루프로 컴파일합니다.
+
+[.exercise]
+===== 연습문제 1.9
+
+다음 두 프로시저는 인자를 1 증가시키는 ``inc``와 1 감소시키는 ``dec``를 사용해 두 자연수를 더하는 방법을 정의합니다.
+
+[source,lean]
+----
+def inc (n : Nat) : Nat := n + 1
+def dec (n : Nat) : Nat := n - 1
+
+def add1 (a b : Nat) : Nat :=
+  if a == 0 then b
+  else inc (add1 (dec a) b)
+
+def add2 (a b : Nat) : Nat :=
+  if a == 0 then b
+  else add2 (dec a) (inc b)
+----
+
+치환 모델을 사용해 ``add1 4 5``와 ``add2 4 5``를 평가할 때 생성되는 프로세스를 각각 그려 보세요. 각 프로세스는 반복적인가요, 재귀적인가요?
+
+[.exercise]
+===== 연습문제 1.10
+
+다음 프로시저는 **아커만 함수(__Ackermann's function__)**를 계산합니다.
+
+[source,lean]
+----
+def A (x y : Nat) : Nat :=
+  if y == 0 then 0
+  else if x == 0 then 2 * y
+  else if y == 1 then 2
+  else A (x - 1) (A x (y - 1))
+----
+
+다음 식들의 값은 각각 무엇인가요?
+
+[source,lean]
+----
+#eval A 1 10
+#eval A 2 4
+#eval A 3 3
+----
+
+위 ``A``를 이용해 정의한 다음 프로시저들 ``f``, ``g``, ``h``가 양의 정수 latexmath:[n]에 대해 어떤 수학 함수를 계산하는지 간결한 수식으로 나타내세요(예를 들어 ``k n``은 latexmath:[5n^2]을 계산합니다).
+
+[source,lean]
+----
+def f (n : Nat) : Nat := A 0 n
+def g (n : Nat) : Nat := A 1 n
+def h (n : Nat) : Nat := A 2 n
+def k (n : Nat) : Nat := 5 * n * n
+----
+
+==== 트리 재귀(Tree Recursion)
+
+또 하나의 흔한 계산 패턴은 **트리 재귀(__tree recursion__)**입니다. 각 항이 앞의 두 항의 합인 **피보나치 수열(__Fibonacci numbers__)**을 예로 들어 봅시다.
+
+[stem]
+++++
+0, 1, 1, 2, 3, 5, 8, 13, 21, \dots
+++++
+
+일반적으로 피보나치 수는 다음과 같이 정의됩니다.
+
+[stem]
+++++
+\mathrm{Fib}(n) = \begin{cases}
+0 & \text{if } n = 0 \\
+1 & \text{if } n = 1 \\
+\mathrm{Fib}(n - 1) + \mathrm{Fib}(n - 2) & \text{otherwise}
+\end{cases}
+++++
+
+이 정의를 Lean 4의 패턴 매칭(``match``)을 사용해 재귀 프로시저로 곧바로 번역할 수 있습니다.
+
+[source,lean]
+----
+def fib (n : Nat) : Nat :=
+  match n with
+  | 0 => 0
+  | 1 => 1
+  | k + 2 => fib (k + 1) + fib k
+----
+
+이 계산의 전개 패턴을 살펴봅시다. ``fib 5``를 계산하려면 ``fib 4``와 ``fib 3``을 계산해야 하고, ``fib 4``를 계산하려면 다시 ``fib 3``과 ``fib 2``를 계산해야 합니다. 전체 프로세스는 그림 1.5처럼 트리 모양으로 퍼져 나갑니다.
+
+.그림 1.5: ``fib 5``를 계산할 때 생성되는 트리 재귀적 프로세스
+[literal]
+----
+                      fib 5
+                   /         \
+              fib 4           fib 3
+             /     \         /     \
+         fib 3    fib 2   fib 2   fib 1
+        /    \    /   \   /   \     |
+     fib 2 fib 1 fib 1 fib 0 fib 1 fib 0  1
+     /   \   |     |     |     |     |
+  fib 1 fib 0 1    1     0     1     0
+    |     |
+    1     0
+----
+
+이 프로시저는 전형적인 트리 재귀의 좋은 예이지만, 엄청난 중복 계산을 수행하므로 피보나치 수를 계산하는 방법으로는 끔찍하게 비효율적입니다. 그림 1.5에서 ``fib 3``의 계산 전체(거의 절반의 작업)가 중복됨을 볼 수 있습니다. 실제로 이 트리의 말단 노드(``fib 1``과 ``fib 0``) 개수는 정확히 latexmath:[\mathrm{Fib}(n + 1)]이며, latexmath:[\mathrm{Fib}(n)]은 latexmath:[n]에 따라 지수적으로 증가합니다. 더 정확히는(연습문제 1.13 참조) latexmath:[\mathrm{Fib}(n)]은 latexmath:[\varphi^n / \sqrt{5}]에 가장 가까운 정수이며, 여기서
+
+[stem]
+++++
+\varphi = \frac{1 + \sqrt{5}}{2} \approx 1.6180
+++++
+
+는 다음 방정식을 만족하는 **황금비(__golden ratio__)**입니다.
+
+[stem]
+++++
+\varphi^2 = \varphi + 1
+++++
+
+따라서 이 프로세스가 요구하는 단계 수는 입력에 대해 지수적으로 증가합니다. 반면 필요한 공간은 트리의 최대 깊이에 비례하므로 입력에 대해 선형으로만 증가합니다. 일반적으로 트리 재귀적 프로세스의 단계 수는 트리의 노드 수에 비례하고, 공간은 트리의 최대 깊이에 비례합니다.
+
+피보나치 수를 계산하는 반복적 프로세스도 구성할 수 있습니다. 두 정수 latexmath:[a]와 latexmath:[b]를 각각 latexmath:[\mathrm{Fib}(1) = 1]과 latexmath:[\mathrm{Fib}(0) = 0]으로 초기화하고, 다음 동시 변환을 반복 적용합니다.
+
+[stem]
+++++
+a \leftarrow a + b, \qquad b \leftarrow a
+++++
+
+이 변환을 latexmath:[n]번 적용하면 latexmath:[a = \mathrm{Fib}(n + 1)]이고 latexmath:[b = \mathrm{Fib}(n)]이 됩니다. 이를 Lean 4로 구현하면 다음과 같습니다.
+
+[source,lean]
+----
+def fibIter (a b : Nat) : Nat → Nat
+  | 0 => b
+  | count + 1 => fibIter (a + b) a count
+
+def fibFast (n : Nat) : Nat :=
+  fibIter 1 0 n
+----
+
+이 두 번째 방법은 선형 반복적 프로세스입니다. 단계 수가 latexmath:[n]에 비례하는 방법과 latexmath:[\mathrm{Fib}(n)] 자체만큼 커지는 방법의 차이는 작은 입력에서도 어마어마합니다. 그렇다고 트리 재귀가 쓸모없는 것은 아닙니다. 2장에서 계층적 데이터 구조를 다룰 때 트리 재귀는 가장 자연스럽고 강력한 도구가 되며, 수치 문제에서도 문제를 명확히 명세하는 출발점으로 큰 가치가 있습니다.
+
+===== 예제: 잔돈 바꾸기(Example: Counting change)
+
+반복적 피보나치 알고리즘을 떠올리는 데는 약간의 기지가 필요합니다. 이번에는 그보다 한층 흥미로운 문제를 생각해 봅시다. 50센트, 25센트, 10센트, 5센트, 1센트 동전을 사용해 1달러(100센트)의 잔돈을 바꾸는 방법은 모두 몇 가지일까요? 더 일반적으로, 주어진 금액을 바꾸는 가짓수를 계산하는 프로시저를 어떻게 작성할 수 있을까요?
+
+사용 가능한 동전 종류가 일정한 순서로 놓여 있다고 생각하면, 다음 관계가 성립합니다.
+
+금액 latexmath:[a]를 latexmath:[n]종류의 동전으로 바꾸는 가짓수는 다음 두 수의 합과 같습니다.
+
+* 첫 번째 종류의 동전을 **전혀 쓰지 않고** 금액 latexmath:[a]를 나머지 latexmath:[n - 1]종류의 동전으로 바꾸는 가짓수, 더하기
+* 첫 번째 종류의 동전을 **적어도 하나 써서** 남은 금액 latexmath:[a - d]를 latexmath:[n]종류의 동전으로 바꾸는 가짓수(여기서 latexmath:[d]는 첫 번째 종류 동전의 액면가입니다).
+
+여기에 다음 퇴화 경우(__degenerate cases__)를 지정하면 완전한 알고리즘이 됩니다.
+
+* latexmath:[a = 0]이면 1가지 방법으로 셉니다.
+* latexmath:[a < 0]이면 0가지 방법으로 셉니다.
+* latexmath:[n = 0]이면 0가지 방법으로 셉니다.
+
+이 설명을 Lean 4 프로시저로 옮기면 다음과 같습니다. 뺄셈에서 음수가 나올 수 있으므로 금액 ``amount``는 ``Int`` 타입을 사용합니다.
+
+[source,lean]
+----
+def firstDenomination : Nat → Int
+  | 1 => 1
+  | 2 => 5
+  | 3 => 10
+  | 4 => 25
+  | 5 => 50
+  | _ => 0
+
+partial def cc (amount : Int) (kindsOfCoins : Nat) : Nat :=
+  if amount == 0 then 1
+  else if amount < 0 || kindsOfCoins == 0 then 0
+  else
+    cc amount (kindsOfCoins - 1)
+    + cc (amount - firstDenomination kindsOfCoins) kindsOfCoins
+
+def countChange (amount : Int) : Nat :=
+  cc amount 5
+
+#eval countChange 100
+-- 292
+----
+
+``countChange``는 첫 번째 ``fib`` 구현과 마찬가지로 많은 중복 계산을 포함하는 트리 재귀적 프로세스를 생성합니다. (3.3절의 연습문제 3.27에서는 계산 결과를 표에 기록해 두는 **메모이제이션(__memoization__)** 기법으로 이런 지수 시간 트리 재귀를 선형 시간으로 바꾸는 방법을 보게 됩니다.)
+
+[.exercise]
+===== 연습문제 1.11
+
+함수 latexmath:[f]가 latexmath:[n < 3]이면 latexmath:[f(n) = n], latexmath:[n \ge 3]이면 latexmath:[f(n) = f(n - 1) + 2f(n - 2) + 3f(n - 3)]으로 정의됩니다. 재귀적 프로세스로 latexmath:[f]를 계산하는 Lean 4 프로시저와 반복적 프로세스로 latexmath:[f]를 계산하는 Lean 4 프로시저를 각각 작성하세요.
+
+[.exercise]
+===== 연습문제 1.12
+
+다음과 같은 수의 배열을 **파스칼의 삼각형(__Pascal's triangle__)**이라 부릅니다.
+
+[literal]
+----
+        1
+      1   1
+    1   2   1
+  1   3   3   1
+1   4   6   4   1
+----
+
+삼각형의 양쪽 가장자리 수는 모두 1이고, 내부의 각 수는 바로 위 두 수의 합입니다. 재귀적 프로세스로 파스칼의 삼각형 원소를 계산하는 Lean 4 프로시저 ``pascal (row col : Nat) : Nat``를 작성하세요.
+
+[.exercise]
+===== 연습문제 1.13
+
+latexmath:[\varphi = (1 + \sqrt{5})/2]일 때, latexmath:[\mathrm{Fib}(n)]이 latexmath:[\varphi^n / \sqrt{5}]에 가장 가까운 정수임을 증명하세요. 힌트: latexmath:[\psi = (1 - \sqrt{5})/2]라 두고 수학적 귀납법과 피보나치 수의 정의를 이용해 latexmath:[\mathrm{Fib}(n) = (\varphi^n - \psi^n)/\sqrt{5}]임을 먼저 증명하세요.
+
+==== 증가 차수(Orders of Growth)
+
+앞선 예제들은 프로세스들이 계산 자원을 소비하는 속도가 크게 다를 수 있음을 보여 주었습니다. 이런 차이를 기술하는 편리한 도구가 바로 **증가 차수(__order of growth__)**입니다.
+
+문제의 크기를 재는 매개변수를 latexmath:[n]이라 하고, 크기 latexmath:[n]인 문제에 대해 프로세스가 요구하는 자원의 양을 latexmath:[R(n)]이라 합시다. latexmath:[n]과 무관한 양의 상수 latexmath:[k_1]과 latexmath:[k_2]가 존재하여 충분히 큰 모든 latexmath:[n]에 대해
+
+[stem]
+++++
+k_1 f(n) \le R(n) \le k_2 f(n)
+++++
+
+가 성립할 때, latexmath:[R(n)]의 증가 차수가 latexmath:[\Theta(f(n))]이라 하고 latexmath:[R(n) = \Theta(f(n))]("세타 오브 latexmath:[f(n)]")이라 씁니다. 즉, 큰 latexmath:[n]에 대해 latexmath:[R(n)]이 latexmath:[k_1 f(n)]과 latexmath:[k_2 f(n)] 사이에 끼어 있는 것입니다.
+
+예를 들어 1.2.1절의 선형 재귀적 계승 프로세스는 단계 수와 공간이 모두 latexmath:[\Theta(n)]입니다. 반면 반복적 계승 프로세스는 단계 수가 latexmath:[\Theta(n)]이고 공간은 latexmath:[\Theta(1)](상수)입니다. 트리 재귀적 피보나치 계산은 단계 수가 latexmath:[\Theta(\varphi^n)], 공간이 latexmath:[\Theta(n)]입니다.
+
+증가 차수는 프로세스 거동에 대한 대략적인 묘사만을 제공합니다. 예를 들어 latexmath:[n^2]단계, latexmath:[1000n^2]단계, latexmath:[3n^2 + 10n + 17]단계를 요구하는 프로세스는 모두 latexmath:[\Theta(n^2)] 증가 차수를 가집니다. 그럼에도 문제 크기가 변할 때 자원 요구량이 어떻게 달라질지 가늠하는 데 매우 유용합니다. 선형(latexmath:[\Theta(n)]) 프로세스에서는 문제 크기를 두 배로 늘리면 자원도 대략 두 배가 되며, 지수 프로세스에서는 문제 크기가 1 늘 때마다 자원이 일정한 배수로 곱해집니다. 이제 1.2절의 나머지 부분에서는 문제 크기가 두 배가 되어도 자원이 상수만큼만 늘어나는 **로그 증가 차수**(latexmath:[\Theta(\log n)]) 알고리즘 두 가지를 살펴보겠습니다.
+
+[.exercise]
+===== 연습문제 1.14
+
+1.2.2절의 ``countChange`` 프로시저가 11센트의 잔돈을 바꿀 때 생성하는 프로세스를 트리로 그려 보세요. 금액이 커질 때 이 프로세스가 사용하는 공간과 단계 수의 증가 차수는 각각 어떻게 되나요?
+
+[.exercise]
+===== 연습문제 1.15
+
+라디안으로 주어진 각 latexmath:[x]가 충분히 작을 때(여기서는 절댓값이 0.1 라디안 이하일 때) latexmath:[\sin x \approx x]라는 근사와 다음 삼각 항등식을 이용해 사인 값을 계산할 수 있습니다.
+
+[stem]
+++++
+\sin x = 3 \sin \frac{x}{3} - 4 \sin^3 \frac{x}{3}
+++++
+
+이 아이디어를 Lean 4로 구현하면 다음과 같습니다.
+
+[source,lean]
+----
+def cubeF (x : Float) : Float := x * x * x
+def pSine (x : Float) : Float := 3.0 * x - 4.0 * cubeF x
+
+partial def sine (angle : Float) : Float :=
+  if !(absF angle > 0.1) then angle
+  else pSine (sine (angle / 3.0))
+----
+
+a. ``sine 12.15``를 평가할 때 프로시저 ``pSine``은 몇 번 적용되나요?
+b. ``sine a``를 평가할 때 생성되는 프로세스의 공간과 단계 수의 증가 차수를 latexmath:[a]의 함수로 나타내세요.
+
+==== 거듭제곱(Exponentiation)
+
+밑 latexmath:[b]와 음이 아닌 정수 지수 latexmath:[n]을 인자로 받아 latexmath:[b^n]을 계산하는 문제를 생각해 봅시다. 한 가지 방법은 다음 재귀적 정의를 사용하는 것입니다.
+
+[stem]
+++++
+b^n = b \cdot b^{n - 1}, \qquad b^0 = 1
+++++
+
+이는 곧바로 다음 Lean 4 프로시저로 번역됩니다.
+
+[source,lean]
+----
+def expt (b : Nat) : Nat → Nat
+  | 0 => 1
+  | n + 1 => b * expt b n
+----
+
+이는 latexmath:[\Theta(n)] 단계와 latexmath:[\Theta(n)] 공간을 요구하는 선형 재귀적 프로세스입니다. 계승과 마찬가지로 동등한 선형 반복 버전을 쉽게 만들 수 있으며, 이는 latexmath:[\Theta(n)] 단계와 latexmath:[\Theta(1)] 공간을 사용합니다.
+
+[source,lean]
+----
+def exptIter (b : Nat) : Nat → Nat → Nat
+  | 0, product => product
+  | counter + 1, product => exptIter b counter (b * product)
+
+def exptFastSpace (b n : Nat) : Nat :=
+  exptIter b n 1
+----
+
+**연속 제곱(__successive squaring__)**을 이용하면 훨씬 적은 단계로 거듭제곱을 계산할 수 있습니다. 예를 들어 latexmath:[b^8]을
+
+[stem]
+++++
+b \cdot (b \cdot (b \cdot (b \cdot (b \cdot (b \cdot (b \cdot b))))))
+++++
+
+처럼 7번 곱하는 대신, 단 세 번의 곱셈만으로 계산할 수 있습니다.
+
+[stem]
+++++
+b^2 = b \cdot b, \qquad b^4 = b^2 \cdot b^2, \qquad b^8 = b^4 \cdot b^4
+++++
+
+이 방법을 임의의 지수 latexmath:[n]에 대해 일반화하면 다음 규칙을 얻습니다.
+
+[stem]
+++++
+b^n = \begin{cases}
+1 & \text{if } n = 0 \\
+(b^{n/2})^2 & \text{if } n \text{ is even} \\
+b \cdot b^{n - 1} & \text{if } n \text{ is odd}
+\end{cases}
+++++
+
+이를 Lean 4 프로시저로 표현하면 다음과 같습니다. 여기서 짝수 판별 술어 ``isEven``은 나머지 연산자 ``%``를 사용합니다.
+
+[source,lean]
+----
+def isEven (n : Nat) : Bool :=
+  n % 2 == 0
+
+partial def fastExpt (b n : Nat) : Nat :=
+  if n == 0 then 1
+  else if isEven n then square (fastExpt b (n / 2))
+  else b * fastExpt b (n - 1)
+----
+
+``fastExpt``가 전개하는 프로세스는 공간과 단계 수 모두 latexmath:[n]에 대해 로그적으로 증가합니다. latexmath:[b^{2n}]을 계산하는 데 latexmath:[b^n]보다 곱셈이 단 한 번 더 필요할 뿐이므로, 단계 수는 대략 latexmath:[\log_2 n]에 비례합니다. 즉, 이 프로세스는 latexmath:[\Theta(\log n)] 증가 차수를 가집니다. 예를 들어 latexmath:[n = 1000]일 때 ``fastExpt``는 겨우 14번의 곱셈만 수행합니다.
+
+[.exercise]
+===== 연습문제 1.16
+
+``fastExpt``처럼 연속 제곱을 사용해 로그 단계 수로 거듭제곱을 계산하되, **반복적 프로세스**를 생성하는 Lean 4 프로시저를 설계하세요. (힌트: latexmath:[(b^{n/2})^2 = (b^2)^{n/2}]라는 관찰을 이용하고, 밑 latexmath:[b]와 지수 latexmath:[n] 외에 추가 상태 변수 latexmath:[a]를 두어 매 상태 전이마다 곱 latexmath:[a \cdot b^n]이 변하지 않는 **불변량(__invariant quantity__)**이 되도록 정의하세요. 초기에는 latexmath:[a = 1]로 시작하며, 종료 시점의 latexmath:[a]가 답이 됩니다.)
+
+[.exercise]
+===== 연습문제 1.17
+
+덧셈만 이용해 반복 덧셈으로 곱셈을 수행하는 선형 알고리즘을 생각해 봅시다. 이제 덧셈과 함께 정수를 2배 하는 ``double``과 짝수를 2로 나누는 ``halve`` 연산이 주어졌다고 할 때, ``fastExpt``와 유사하게 로그 단계 수로 두 자연수를 곱하는 프로시저 ``fastMul``을 설계하세요.
+
+[.exercise]
+===== 연습문제 1.18
+
+연습문제 1.16과 1.17의 결과를 결합하여 덧셈, ``double``, ``halve``만으로 두 정수를 로그 단계 수에 곱하는 **반복적** 프로시저를 작성하세요.
+
+[.exercise]
+===== 연습문제 1.19
+
+피보나치 수를 로그 단계 수로 계산하는 영리한 알고리즘이 있습니다. 1.2.2절 ``fibIter``의 상태 변환 latexmath:[T: (a, b) \mapsto (a + b, a)]를 생각해 봅시다. 이를 일반화하여 변환족 latexmath:[T_{pq}: (a, b) \mapsto (bq + aq + ap, \; bp + aq)]를 고려하면 latexmath:[T]는 latexmath:[p = 0, q = 1]인 특수한 경우입니다. 변환 latexmath:[T_{pq}]를 두 번 연속 적용한 결과가 같은 형태의 단일 변환 latexmath:[T_{p'q'}]와 같음을 보이고, latexmath:[p']과 latexmath:[q']을 latexmath:[p, q]로 표현하세요. 그런 다음 아래 Lean 4 코드의 ``sorry`` 자리를 채워 latexmath:[\Theta(\log n)] 피보나치 프로시저를 완성하세요.
+
+[source,lean]
+----
+partial def fibLog (n : Nat) : Nat :=
+  fibIter 1 0 0 1 n
+where
+  fibIter (a b p q count : Nat) : Nat :=
+    if count == 0 then b
+    else if isEven count then
+      fibIter a b
+        sorry -- p' 계산
+        sorry -- q' 계산
+        (count / 2)
+    else
+      fibIter (b * q + a * q + a * p)
+              (b * p + a * q)
+              p q (count - 1)
+----
+
+==== 최대공약수(Greatest Common Divisors)
+
+두 정수 latexmath:[a]와 latexmath:[b]의 **최대공약수(__greatest common divisor, GCD__)**는 latexmath:[a]와 latexmath:[b]를 모두 나머지 없이 나누는 가장 큰 정수입니다. 예를 들어 16과 28의 최대공약수는 4입니다. 2장에서 유리수 산술을 구현할 때 분수를 기약분수로 약분하기 위해 최대공약수가 필요하게 됩니다.
+
+두 정수의 최대공약수를 효율적으로 구하는 유명한 알고리즘은 다음 관찰에 바탕을 둡니다. latexmath:[a]를 latexmath:[b]로 나눈 나머지를 latexmath:[r]이라 하면, latexmath:[a]와 latexmath:[b]의 공약수는 정확히 latexmath:[b]와 latexmath:[r]의 공약수와 같습니다. 따라서 다음 등식이 성립합니다.
+
+[stem]
+++++
+\mathrm{GCD}(a, b) = \mathrm{GCD}(b, r)
+++++
+
+이를 반복 적용하면 문제를 점점 더 작은 정수 쌍의 최대공약수 문제로 축소할 수 있습니다. 예를 들면 다음과 같습니다.
+
+[stem]
+++++
+\begin{aligned}
+\mathrm{GCD}(206, 40) &= \mathrm{GCD}(40, 6) \\
+&= \mathrm{GCD}(6, 4) \\
+&= \mathrm{GCD}(4, 2) \\
+&= \mathrm{GCD}(2, 0) = 2
+\end{aligned}
+++++
+
+이 방법을 **유클리드 알고리즘(__Euclid's Algorithm__)**이라 부릅니다. Lean 4 프로시저로 표현하면 매우 간결합니다.
+
+[source,lean]
+----
+partial def myGcd (a b : Nat) : Nat :=
+  if b == 0 then a
+  else myGcd b (a % b)
+
+#eval myGcd 206 40
+-- 2
+----
+
+이 프로시저는 단계 수가 입력의 로그에 비례하는 반복적 프로세스를 생성합니다. 이는 피보나치 수와 흥미로운 관련이 있습니다.
+
+**라메의 정리(__Lamé's Theorem__):** 유클리드 알고리즘이 어떤 쌍의 최대공약수를 계산하는 데 latexmath:[k]단계가 걸린다면, 그 쌍에서 작은 수는 최소한 latexmath:[k]번째 피보나치 수 이상이어야 합니다.
+
+이 정리에 따라 두 입력 중 작은 수를 latexmath:[n]이라 하고 프로세스가 latexmath:[k]단계 걸렸다면 latexmath:[n \ge \mathrm{Fib}(k) \approx \varphi^k / \sqrt{5}]이므로 단계 수 latexmath:[k]는 latexmath:[\Theta(\log n)]으로 증가합니다.
+
+[.exercise]
+===== 연습문제 1.20
+
+위 ``myGcd`` 프로시저를 1.1.5절의 **정상 순서 평가**로 해석한다고 가정해 봅시다. 정상 순서 치환 모델을 사용해 ``myGcd 206 40``의 평가 과정을 전개해 보고, 나머지 연산(``%``)이 실제로 몇 번 수행되는지 세어 보세요. 적용 순서 평가에서는 몇 번 수행되나요?
+
+==== 예제: 소수 판별(Example: Testing for Primality)
+
+이 절에서는 정수 latexmath:[n]이 소수인지 판별하는 두 가지 방법을 소개합니다. 하나는 증가 차수가 latexmath:[\Theta(\sqrt{n})]인 방법이고, 다른 하나는 증가 차수가 latexmath:[\Theta(\log n)]인 "확률적" 알고리즘입니다.
+
+===== 약수 찾기(Searching for divisors)
+
+어떤 수가 소수인지 검사하는 가장 직관적인 방법은 약수를 찾는 것입니다. 다음 프로그램은 2부터 시작해 연속된 정수로 latexmath:[n]이 나누어떨어지는지 검사하여 1보다 큰 가장 작은 약수를 찾습니다.
+
+[source,lean]
+----
+def divides (a b : Nat) : Bool :=
+  b % a == 0
+
+partial def findDivisor (n testDivisor : Nat) : Nat :=
+  if square testDivisor > n then n
+  else if divides testDivisor n then testDivisor
+  else findDivisor n (testDivisor + 1)
+
+def smallestDivisor (n : Nat) : Nat :=
+  findDivisor n 2
+
+def isPrime (n : Nat) : Bool :=
+  n > 1 && n == smallestDivisor n
+----
+
+latexmath:[n]이 소수가 아니라면 반드시 latexmath:[\sqrt{n}] 이하의 약수를 가지므로, ``findDivisor``는 최대 latexmath:[\sqrt{n}]까지만 검사하면 됩니다. 따라서 ``isPrime``의 단계 수 증가 차수는 latexmath:[\Theta(\sqrt{n})]입니다.
+
+===== 페르마 검사(The Fermat test)
+
+latexmath:[\Theta(\log n)] 소수 판별법은 정수론의 **페르마의 소정리(__Fermat's Little Theorem__)**에 바탕을 둡니다.
+
+**페르마의 소정리:** latexmath:[n]이 소수이고 latexmath:[a]가 latexmath:[n]보다 작은 임의의 양의 정수이면, latexmath:[a^n]을 latexmath:[n]으로 나눈 나머지는 latexmath:[a]와 같습니다(즉, latexmath:[a^n \equiv a \pmod{n}]).
+
+latexmath:[n]이 소수가 아니라면 일반적으로 latexmath:[a < n]인 대부분의 수 latexmath:[a]는 위 관계를 만족하지 않습니다. 따라서 latexmath:[1 \le a < n]인 무작위 수 latexmath:[a]를 골라 latexmath:[a^n \bmod n]이 latexmath:[a]와 같은지 검사합니다. 같지 않으면 latexmath:[n]은 확실히 소수가 아닙니다. 같다면 latexmath:[n]이 소수일 가능성이 높으며, 여러 번 무작위 latexmath:[a]를 뽑아 반복 검사함으로써 확신을 높일 수 있습니다. 이를 **페르마 검사(__Fermat test__)**라 합니다.
+
+먼저 어떤 수의 거듭제곱을 latexmath:[m]으로 나눈 나머지를 latexmath:[\Theta(\log \text{exp})] 단계에 계산하는 ``expmod`` 프로시저를 작성합니다.
+
+[source,lean]
+----
+partial def expmod (base exp m : Nat) : Nat :=
+  if exp == 0 then 1
+  else if isEven exp then
+    square (expmod base (exp / 2) m) % m
+  else
+    (base * expmod base (exp - 1) m) % m
+----
+
+Lean 4에서는 난수 생성이 외부 상태에 의존하는 효과이므로 ``IO`` 모나드 안에서 ``IO.rand`` 함수를 사용합니다. ``IO.rand lo hi``는 ``lo`` 이상 ``hi`` 이하의 무작위 자연수를 반환합니다.
+
+[source,lean]
+----
+def fermatTest (n : Nat) : IO Bool := do
+  let a ← IO.rand 1 (n - 1)
+  return expmod a n n == a
+
+def fastPrime (n : Nat) : Nat → IO Bool
+  | 0 => return true
+  | times + 1 => do
+    if ← fermatTest n then
+      fastPrime n times
+    else
+      return false
+----
+
+===== 확률적 알고리즘(Probabilistic methods)
+
+페르마 검사는 답이 항상 확실히 맞는 전통적 알고리즘과 달리, **확률적으로** 올바른 답을 냅니다. 검사를 통과하지 못하면 확실히 합성수이지만, 통과했다고 해서 100% 소수라는 보장은 없습니다. 실제로는 합성수이면서도 모든 latexmath:[a < n]에 대해 latexmath:[a^n \equiv a \pmod{n}]을 만족하여 페르마 검사를 속이는 극히 드문 수들(**카마이클 수(__Carmichael numbers__)**, 예: 561, 1105, 1729, 2465, 2821, 6601)이 존재합니다.
+
+하지만 페르마 검사를 변형하여 카마이클 수에도 속지 않고 오류 확률을 원하는 만큼 작게 줄일 수 있는 알고리즘(예: 연습문제 1.28의 밀러-라빈 검사)이 존재합니다. 이처럼 오류 확률을 임의로 작게 제어할 수 있는 알고리즘을 **확률적 알고리즘(__probabilistic algorithms__)**이라 하며, 오늘날 RSA 암호학을 비롯한 현대 컴퓨터 과학의 핵심 분야에 널리 응용되고 있습니다.
+
+[.exercise]
+===== 연습문제 1.21
+
+``smallestDivisor`` 프로시저를 사용해 199, 1999, 19999의 가장 작은 약수를 각각 구해 보세요.
+
+[.exercise]
+===== 연습문제 1.22
+
+Lean 4의 ``IO.monoNanosNow``를 이용하면 프로시저 실행에 걸린 시간(나노초)을 측정할 수 있습니다.
+
+[source,lean]
+----
+def timedPrimeTest (n : Nat) : IO Unit := do
+  let startTime ← IO.monoNanosNow
+  if isPrime n then
+    let elapsed := (← IO.monoNanosNow) - startTime
+    IO.println s!"{n} *** {elapsed} ns"
+----
+
+이를 이용해 지정된 범위의 연속된 홀수들을 검사하는 ``searchForPrimes``를 작성하고, 1,000, 10,000, 100,000, 1,000,000보다 큰 가장 작은 소수 세 개씩을 찾아 실행 시간을 비교해 보세요. 측정 결과가 latexmath:[\Theta(\sqrt{n})] 예측(입력 크기가 10배 늘면 실행 시간이 약 latexmath:[\sqrt{10}]배 증가)과 부합하나요?
+
+[.exercise]
+===== 연습문제 1.23
+
+``smallestDivisor``는 2로 나누어 보았다면 4, 6, 8 같은 짝수는 더 이상 검사할 필요가 없습니다. 입력이 2이면 3을, 그렇지 않으면 입력 + 2를 반환하는 ``nextDivisor``를 정의해 ``findDivisor``를 개선하고, 연습문제 1.22의 소수들에 대해 실행 속도가 정말 2배 빨라지는지 확인해 보세요.
+
+[.exercise]
+===== 연습문제 1.24
+
+연습문제 1.22의 ``timedPrimeTest``를 ``fastPrime``을 사용하도록 수정하고 같은 소수들에 대해 실행 시간을 측정해 보세요. latexmath:[\Theta(\log n)] 증가 차수 예측과 비교해 보세요.
+
+[.exercise]
+===== 연습문제 1.25
+
+알리사 P. 해커는 ``expmod``를 따로 복잡하게 작성할 필요 없이 그냥 다음과 같이 쓰면 되지 않느냐고 묻습니다.
+
+[source,lean]
+----
+def expmodSimple (base exp m : Nat) : Nat :=
+  fastExpt base exp % m
+----
+
+알리사의 주장이 맞나요? 큰 수에 대한 빠른 소수 판별기에서 이 구현이 ``expmod``만큼 잘 작동할까요? 이유를 설명하세요.
+
+[.exercise]
+===== 연습문제 1.26
+
+루이스 리즈너(Louis Reasoner)는 ``expmod``에서 ``square``를 호출하는 대신 곱셈을 직접 두 번 쓰도록 고쳤더니 오히려 ``fastPrime``이 ``isPrime``보다 느려졌습니다.
+
+[source,lean]
+----
+partial def expmodSlow (base exp m : Nat) : Nat :=
+  if exp == 0 then 1
+  else if isEven exp then
+    (expmodSlow base (exp / 2) m * expmodSlow base (exp / 2) m) % m
+  else
+    (base * expmodSlow base (exp - 1) m) % m
+----
+
+이 수정이 어떻게 latexmath:[\Theta(\log n)] 프로세스를 latexmath:[\Theta(n)] 프로세스로 바꾸어 놓았는지 설명하세요.
+
+[.exercise]
+===== 연습문제 1.27
+
+카마이클 수(561, 1105, 1729, 2465, 2821, 6601)가 실제로 페르마 검사를 속인다는 것을 확인해 보세요. 즉, 모든 latexmath:[1 \le a < n]에 대해 latexmath:[a^n \equiv a \pmod{n}]인지 검사하는 Lean 4 프로시저를 작성하고 위 수들에 적용해 보세요.
+
+[.exercise]
+===== 연습문제 1.28
+
+카마이클 수에 속지 않는 페르마 검사의 변형으로 **밀러-라빈 검사(__Miller-Rabin test__)**가 있습니다. 이는 latexmath:[n]이 소수이고 latexmath:[0 < a < n]이면 latexmath:[a^{n - 1} \equiv 1 \pmod{n}]이라는 페르마의 소정리의 다른 형태에서 출발합니다. ``expmod``의 제곱 단계에서 latexmath:[1]도 latexmath:[n - 1]도 아니면서 제곱이 법 latexmath:[n]으로 1과 합동인 **"1의 자명하지 않은 제곱근(__nontrivial square root of 1 modulo n__)"**을 발견하면 즉시 0을 반환해 신호를 보내도록 ``expmod``를 수정하고, 이를 바탕으로 밀러-라빈 검사를 Lean 4로 구현해 보세요.

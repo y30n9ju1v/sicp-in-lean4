@@ -1,0 +1,1169 @@
+[[sec-4-1]]
+=== 메타순환 평가기
+
+이제 우리는 식 지향 함수형 언어(Scheme 스타일의 미니 언어)를 평가하는 평가기를 Lean 4 프로그램으로 구현하겠습니다. 어떤 언어를 평가하는 평가기를 그 언어와 같은 패러다임(혹은 그 언어 자신)으로 작성한다는 생각은 순환적으로 보일 수 있습니다. 그러나 평가 역시 하나의 계산 프로세스이므로, 프로세스를 기술하는 도구인 함수형 언어로 평가 프로세스를 기술하는 것은 지극히 자연스럽습니다.footnote:[그렇더라도 이 평가기만으로 평가 프로세스의 모든 중요한 측면이 완전히 드러나는 것은 아닙니다. 가장 중요한 부분은 프로시저가 다른 프로시저를 호출하고 호출자에게 값을 반환하는 세부 메커니즘입니다. 이 문제는 5장에서 평가기를 간단한 레지스터 머신으로 구현하면서 더 깊이 다루겠습니다.] 평가 대상 언어와 같은 언어로 작성된 평가기를 **메타순환(metacircular)** 평가기라고 부릅니다. 이 장에서는 Lean 4의 대수적 데이터 타입(``inductive``), 패턴 매칭, 그리고 ``IO`` 모나드를 활용해 메타순환 평가기의 전체 구조를 명료하고 타입 안전한 방식으로 구축합니다.
+
+메타순환 평가기는 본질적으로 3.2절에서 다룬 평가의 환경 모델(environment model)을 코드로 정식화한 것입니다. 이 모델에는 두 가지 기본 규칙이 있었습니다.
+
+. 조합(특수 형식이 아닌 복합 식)을 평가하려면 먼저 부분식들을 평가한 다음, 연산자 부분식의 값을 피연산자 부분식들의 값에 적용합니다.
+. 복합 프로시저를 인자들의 집합에 적용하려면 새로운 환경에서 프로시저의 본문(body)을 평가합니다. 이 새로운 환경은 프로시저 객체가 지닌 환경을 확장하여, 프로시저의 형식 매개변수들을 전달받은 인자들에 바인딩하는 프레임(frame)을 덧붙여 구성합니다.
+
+이 두 규칙은 평가 프로세스의 본질을 이룹니다. 즉, 어떤 환경에서 평가해야 할 식은 인자에 적용할 프로시저로 환원되고, 이는 다시 새로운 환경에서 평가할 새로운 식으로 환원되며, 이 순환은 결국 환경에서 값을 찾아야 하는 변수나 직접 적용되는 원시 프로시저에 도달할 때까지 계속됩니다(그림 4.1 참고).footnote:[원시 프로시저를 적용하는 능력을 이미 갖추고 있다고 가정하면, 평가기가 구현해야 할 나머지는 무엇일까요? 평가기의 역할은 언어의 원시 요소를 명세하는 것이 아니라, 원시 요소들의 집합을 하나의 언어로 묶어 주는 연결 조직 — 즉 조합 수단과 추상화 수단 — 을 제공하는 것입니다. 구체적으로 평가기는 다음과 같은 역할을 수행합니다. +
+* 중첩된 식을 처리합니다. 예를 들어 `(+ 1 6)`을 평가하는 데는 원시 덧셈을 적용하는 것만으로 충분하지만, `(+ 1 (* 2 3))`을 다루기에는 부족합니다. 원시 프로시저 `+`는 인자로 숫자만을 기대하므로, `(* 2 3)`이라는 식 자체를 인자로 넘기면 처리할 수 없습니다. 평가기의 중요한 역할 중 하나는 프로시저 합성을 조율하여 `(* 2 3)`을 먼저 `6`으로 환원한 뒤 `+`에 전달하는 것입니다. +
+* 변수를 사용할 수 있게 합니다. 원시 덧셈은 `(+ x 1)` 같은 식을 스스로 처리할 수 없습니다. 평가기가 변수를 추적하고 원시 프로시저를 호출하기 전에 변수의 값을 찾아와야 합니다. +
+* 복합 프로시저를 정의할 수 있게 합니다. 이를 위해 프로시저 정의를 기록하고, 식을 평가할 때 이 정의를 활용하며, 프로시저가 인자를 받을 수 있는 메커니즘을 제공합니다. +
+* 일반 프로시저 호출과는 다른 방식으로 평가되어야 하는 특수 형식(special form)을 제공합니다.] 이 평가 순환은 4.1.1절에서 설명할 평가기의 두 핵심 함수 ``eval``과 ``apply``의 상호작용으로 구현됩니다.
+
+평가기의 구현은 평가할 식의 **구문(syntax)**을 정의하는 타입과 연산에 의존합니다. 우리는 데이터 추상화를 사용하여 평가기가 대상 언어의 구체적인 외부 표기법(S-표현식 문자열인지, 중위 표기법인지 등)에 독립적이도록 설계합니다. Lean 4에서는 식의 추상 구문 트리(AST)를 대수적 데이터 타입 ``Expr``로 정의하고, 각 구문 형식에 대응하는 생성자와 보조 함수를 제공함으로써 이 추상화 장벽을 깔끔하게 세울 수 있습니다. 식의 표현은 4.1.2절에서 자세히 다룹니다. 또한 프로시저와 환경의 표현을 규정하는 연산들은 4.1.3절에서 다룹니다. 예를 들어 ``Val.closure``(또는 ``makeProcedure``)는 복합 프로시저를 생성하고, ``lookupVariableValue``는 변수의 값을 조회하며, ``applyPrimitiveProcedure``는 원시 프로시저를 주어진 인자 리스트에 적용합니다.
+
+[[sec-4-1-1]]
+==== 평가기의 핵심
+
+.그림 4.1: `eval`-`apply` 순환은 컴퓨터 언어의 본질을 드러냅니다.
+[literal]
+....
+                ┌──────────────────────────────────────┐
+                │            eval (식, 환경)            │
+                │  식을 분석하여 연산자와 인자를 평가   │
+                └──────────────────┬───────────────────┘
+                                   │
+             프로시저 + 인자 값들   │         본문 식 + 확장된 환경
+                                   ▼
+                ┌──────────────────────────────────────┐
+                │          apply (프로시저, 인자들)      │
+                │   원시 프로시저 실행 또는 환경 확장    │
+                └──────────────────┬───────────────────┘
+                                   │
+                                   └──────────► (다시 eval로 순환)
+....
+
+평가 프로세스는 두 함수 ``eval``과 ``apply``의 상호 재귀적 협력으로 기술할 수 있습니다.
+
+===== Eval
+
+``eval``은 식(``Expr``)과 환경(``Env``)을 인자로 받아, 식의 구문적 종류를 분류하고 그에 맞는 평가를 지시합니다. ``eval``은 평가할 식의 구문 타입에 따른 경우 분석(``match``)으로 구조화됩니다. 이처럼 **추상 구문(abstract syntax)**을 기준으로 평가기를 작성하면, 외부 표면 문법을 바꾸더라도 파서만 교체하고 동일한 평가기를 그대로 사용할 수 있습니다.
+
+**원시 식(Primitive expressions)**
+
+* 숫자, 문자열, 불리언 같은 자기 평가 식(self-evaluating expression)에 대해 ``eval``은 그에 해당하는 런타임 값을 그대로 반환합니다.
+* 변수는 환경에서 그 이름을 찾아 바인딩된 값을 반환해야 합니다.
+
+**특수 형식(Special forms)**
+
+* 인용 식(``quote``)에 대해 ``eval``은 인용된 식 자체를 데이터 값으로 반환합니다.
+* 변수에 대한 대입(``set``)이나 정의(``define``)는 먼저 ``eval``을 재귀적으로 호출해 변수에 연결할 새 값을 계산한 뒤, 환경을 변경하여 해당 변수의 바인딩을 수정하거나 새로 추가합니다.
+* 조건식(``if``)은 술어(predicate)를 먼저 평가하여 참이면 귀결부(consequent)를, 거짓이면 대안부(alternative)를 평가하도록 특별히 처리해야 합니다.
+* ``lambda`` 식은 매개변수 목록, 본문 식 목록, 그리고 평가 시점의 환경을 하나로 묶어 호출 가능한 복합 프로시저(클로저)로 변환해야 합니다.
+* ``begin`` 식은 포함된 식들의 시퀀스를 나타나는 순서대로 평가합니다.
+* 경우 분석(``cond``)은 중첩된 ``if`` 식으로 변환한 뒤 평가합니다.
+
+**조합(Combinations)**
+
+* 프로시저 적용(``app``)의 경우 ``eval``은 연산자 부분과 피연산자 부분들을 재귀적으로 평가합니다. 그렇게 얻은 프로시저와 인자 값들은 실제 프로시저 적용을 담당하는 ``apply``에 전달됩니다.
+
+Lean 4에서 ``eval``과 ``apply``는 서로를 호출하므로 ``mutual`` 블록 안에 정의합니다. 먼저 ``eval``의 정의는 다음과 같습니다.
+
+[source,lean]
+----
+mutual
+  partial def eval (exp : Expr) (env : Env) : IO Val :=
+    match exp with
+    | .num n          => pure (.num n)
+    | .str s          => pure (.str s)
+    | .bool b         => pure (.bool b)
+    | .var name       => lookupVariableValue name env
+    | .quote datum    => pure (exprToVal datum)
+    | .set name val   => evalAssignment name val env
+    | .define name val => evalDefinition name val env
+    | .ifExpr p c a   => evalIf p c a env
+    | .lambda ps body => pure (makeProcedure ps body env)
+    | .begin exps     => evalSequence exps env
+    | .cond cls alt   => eval (condToIf cls alt) env
+    | .app op args    => do
+        let proc ← eval op env
+        let argVals ← listOfValues args env
+        apply proc argVals
+----
+
+명료함을 위해 여기서는 ``eval``을 ``Expr``에 대한 ``match`` 경우 분석으로 구현했습니다. 이 방식은 Lean 4 컴파일러가 모든 구문 경우를 빠짐없이 처리했는지 검사해 준다는 장점이 있지만, 새로운 식 종류를 추가할 때마다 ``Expr``과 ``eval``을 직접 수정해야 한다는 단점도 있습니다. 많은 인터프리터 구현에서는 데이터 주도(data-directed) 방식으로 디스패치를 수행하여 ``eval``의 정의를 수정하지 않고도 새로운 식 타입을 등록할 수 있게 합니다(연습문제 4.3 참고).
+
+===== Apply
+
+``apply``는 프로시저(``Val``)와 적용할 인자 값들의 리스트(``List Val``)를 받습니다. ``apply``는 프로시저를 두 가지 종류로 분류합니다. 원시 프로시저이면 ``applyPrimitiveProcedure``를 호출하여 실행하고, 복합 프로시저(클로저)이면 프로시저가 보유한 기반 환경에 매개변수와 인자들을 바인딩하는 새 프레임을 확장한 뒤, 그 환경에서 프로시저의 본문 식 시퀀스를 순차적으로 평가합니다.
+
+[source,lean]
+----
+  partial def apply (proc : Val) (args : List Val) : IO Val :=
+    match proc with
+    | .primitive name =>
+        applyPrimitiveProcedure name args
+    | .closure params body env => do
+        let newEnv ← extendEnvironment params args env
+        evalSequence body newEnv
+    | other =>
+        throw <| IO.userError s!"Unknown procedure type -- APPLY: {other}"
+----
+
+===== 프로시저 인자
+
+``eval``이 프로시저 적용을 처리할 때는 ``listOfValues``를 사용하여 프로시저에 전달할 인자 값 리스트를 생성합니다. ``listOfValues``는 피연산자 식들의 리스트를 받아 각 피연산자를 평가하고 대응하는 값들의 리스트를 반환합니다.footnote:[여기서 ``args.mapM (eval · env)`` 같은 고차 함수를 써서 ``app`` 분기를 더 짧게 작성할 수도 있습니다. 그럼에도 명시적인 ``listOfValues`` 함수를 작성한 이유는, 평가기 자체가 고차 함수에 의존하지 않고도 구현될 수 있으며(따라서 고차 함수가 없는 언어에서도 작성 가능함), 그러면서도 고차 함수를 지원하는 언어를 만들어 낼 수 있음을 강조하기 위해서입니다.]
+
+[source,lean]
+----
+  partial def listOfValues (exps : List Expr) (env : Env) : IO (List Val) :=
+    match exps with
+    | [] => pure []
+    | first :: rest => do
+        let v ← eval first env
+        let vs ← listOfValues rest env
+        pure (v :: vs)
+----
+
+===== 조건식
+
+``evalIf``는 주어진 환경에서 ``if`` 식의 술어 부분을 평가합니다. 그 결과가 참이면 귀결부를 평가하고, 그렇지 않으면 대안부를 평가합니다.
+
+[source,lean]
+----
+  partial def evalIf (pred cons alt : Expr) (env : Env) : IO Val := do
+    let predVal ← eval pred env
+    if isTrue predVal then
+      eval cons env
+    else
+      eval alt env
+----
+
+``evalIf``에서 ``isTrue``를 사용하는 점은 **구현되는 언어(implemented language)**와 **구현하는 언어(implementation language)** 사이의 연결 문제를 잘 보여 줍니다. 술어 식 ``pred``는 구현되는 대상 언어에서 평가되어 대상 언어의 값 ``Val``을 산출합니다. 인터프리터의 술어 ``isTrue : Val → Bool``은 그 값을 구현 언어인 Lean 4의 ``if`` 문이 검사할 수 있는 ``Bool`` 값으로 번역합니다. 대상 언어에서의 '참'의 표현은 기반 언어인 Lean 4의 ``Bool`` 표현과 다를 수 있습니다.
+
+===== 순차식
+
+``evalSequence``는 ``apply``가 프로시저 본문의 식 시퀀스를 평가할 때, 그리고 ``eval``이 ``begin`` 식의 시퀀스를 평가할 때 사용합니다. 식 리스트와 환경을 받아 식들을 순서대로 평가하며, 마지막 식의 평가 결과를 반환합니다.
+
+[source,lean]
+----
+  partial def evalSequence (exps : List Expr) (env : Env) : IO Val :=
+    match exps with
+    | [] => throw <| IO.userError "Empty sequence -- EVAL-SEQUENCE"
+    | [last] => eval last env
+    | first :: rest => do
+        let _ ← eval first env
+        evalSequence rest env
+----
+
+===== 대입과 정의
+
+다음 함수는 변수에 대한 대입을 처리합니다. ``eval``을 호출해 대입할 값을 계산한 뒤, ``setVariableValue``에 변수 이름과 새 값, 환경을 전달하여 지정된 환경의 바인딩을 갱신합니다.
+
+[source,lean]
+----
+  partial def evalAssignment (var : String) (valExp : Expr) (env : Env) : IO Val := do
+    let v ← eval valExp env
+    setVariableValue var v env
+    pure .ok
+----
+
+변수 정의도 비슷한 방식으로 처리합니다.footnote:[이 ``define`` 구현은 내부 정의(internal definition)를 다룰 때 발생하는 미묘한 문제를 일단 무시하고 있지만 대부분의 경우 올바르게 작동합니다. 이 문제와 해결책은 4.1.6절에서 살펴보겠습니다.]
+
+[source,lean]
+----
+  partial def evalDefinition (var : String) (valExp : Expr) (env : Env) : IO Val := do
+    let v ← eval valExp env
+    defineVariable var v env
+    pure .ok
+end
+----
+
+여기서는 대입이나 정의의 반환값으로 특별한 기호 값 ``Val.ok``를 반환하기로 정했습니다.footnote:[대입과 정의의 반환값은 구현에 따라 자유롭게 선택할 수 있는 값입니다.]
+
+[.exercise]
+===== 연습문제 4.1
+
+Lean 4의 ``do`` 표기법에서는 ``let v ← eval first env``를 먼저 실행하고 ``let vs ← listOfValues rest env``를 나중에 실행하므로 피연산자가 왼쪽에서 오른쪽으로 평가됩니다. 반대로 피연산자를 항상 **왼쪽에서 오른쪽으로** 평가하는 ``listOfValuesLR``과 항상 **오른쪽에서 왼쪽으로** 평가하는 ``listOfValuesRL``을 작성하시오. 만약 ``do`` 블록 없이 모나드 연산을 합성할 때 평가 순서가 어떻게 달라질 수 있는지 설명하시오.
+
+[[sec-4-1-2]]
+==== 식의 표현
+
+평가기는 2.3.2절에서 다룬 기호 미분 프로그램과 매우 닮았습니다. 두 프로그램 모두 기호 식을 다루며, 복합 식에 대한 연산 결과는 식의 부분들에 재귀적으로 연산을 적용하고 그 결과를 식의 타입에 따라 조합함으로써 결정됩니다. 기호 미분에서 데이터 추상화를 통해 전위 표기법이나 중위 표기법 등 구체적인 표현과 미분 규칙을 분리했던 것처럼, 평가기에서도 식을 분류하고 구성 요소를 추출하는 추상 구문 정의만으로 대상 언어의 문법을 결정할 수 있습니다.
+
+Lean 4에서는 대수적 데이터 타입 ``inductive Expr``로 대상 언어의 추상 구문 트리(AST)를 간결하고 정확하게 명세할 수 있습니다.
+
+[source,lean]
+----
+inductive Expr where
+  | num    (n : Float)
+  | str    (s : String)
+  | bool   (b : Bool)
+  | var    (name : String)
+  | quote  (datum : Expr)
+  | set    (name : String) (val : Expr)
+  | define (name : String) (val : Expr)
+  | ifExpr (pred cons alt : Expr)
+  | lambda (params : List String) (body : List Expr)
+  | begin  (exps : List Expr)
+  | cond   (clauses : List (Expr × List Expr)) (elseBody : Option (List Expr))
+  | app    (op : Expr) (args : List Expr)
+  deriving Repr, BEq
+----
+
+각 구문 요소가 대상 언어의 표기법과 어떻게 대응하는지 살펴보겠습니다.
+
+* **자기 평가 식**: 숫자(``.num``), 문자열(``.str``), 불리언(``.bool``)입니다.
+* **변수**: 문자열 이름(``.var name``)으로 표현합니다.
+* **인용 식**: `(quote ⟨datum⟩)` 또는 `'⟨datum⟩` 형태이며 ``.quote datum``으로 표현합니다.footnote:[2.3.1절에서 언급했듯이 파서는 `'a` 같은 작은따옴표 표기를 `(quote a)` 즉 ``Expr.quote (.var "a")``로 변환하여 평가기에 넘깁니다.]
+* **대입**: `(set! ⟨var⟩ ⟨value⟩)` 형태이며 ``.set name val``로 표현합니다.
+* **정의**: 변수 정의 `(define ⟨var⟩ ⟨value⟩)` 또는 표준 프로시저 정의 `(define (⟨var⟩ ⟨p1⟩ ... ⟨pn⟩) ⟨body⟩)` 형태를 가집니다. 후자는 다음의 문법적 설탕(syntactic sugar)입니다.
+
+[source,text]
+----
+(define <var>
+  (lambda (<parameter_1> ... <parameter_n>)
+    <body>))
+----
+
+따라서 파서나 생성자 함수에서 프로시저 정의를 ``makeLambda``를 이용해 일반 ``.define``으로 변환할 수 있습니다.
+
+[source,lean]
+----
+def makeLambda (params : List String) (body : List Expr) : Expr :=
+  .lambda params body
+
+def makeDefProc (name : String) (params : List String) (body : List Expr) : Expr :=
+  .define name (makeLambda params body)
+----
+
+* **조건식**: `(if ⟨pred⟩ ⟨cons⟩ ⟨alt⟩)` 형태이며 ``.ifExpr pred cons alt``로 표현합니다. 대안부가 생략된 ``if`` 식에는 기본 대안값으로 ``Expr.bool false``를 채워 넣습니다.footnote:[술어가 거짓이고 대안부가 없을 때의 값은 언어 구현자가 정할 수 있으며, 여기서는 거짓(``false``)으로 정했습니다. 또한 전역 환경에 변수 `true`와 `false`를 바인딩하여 대상 언어 코드에서도 사용할 수 있게 합니다(4.1.4절 참고).] ``condToIf``에서 사용할 ``if`` 생성자는 다음과 같습니다.
+
+[source,lean]
+----
+def makeIf (pred cons alt : Expr) : Expr :=
+  .ifExpr pred cons alt
+----
+
+* **순차식(`begin`)**: 여러 식의 시퀀스를 하나의 식으로 묶습니다. ``condToIf`` 등에서 식 리스트를 단일 식으로 변환할 때 필요한 보조 생성자 ``sequenceToExp``와 ``makeBegin``은 다음과 같습니다.
+
+[source,lean]
+----
+def makeBegin (exps : List Expr) : Expr :=
+  .begin exps
+
+def sequenceToExp (exps : List Expr) : Expr :=
+  match exps with
+  | []    => .bool false
+  | [e]   => e
+  | es    => makeBegin es
+----
+
+* **프로시저 적용**: 위의 특수 형식이 아닌 모든 복합 식 ``(⟨op⟩ ⟨arg1⟩ ... ⟨argn⟩)``은 ``.app op args``로 표현합니다.
+
+===== 유도 식
+
+언어의 일부 특수 형식은 직접 평가 규칙을 작성하지 않고 다른 특수 형식들의 조합으로 정의할 수 있습니다. 대표적인 예가 ``cond``이며, 이는 중첩된 ``if`` 식으로 구현할 수 있습니다. 예를 들어 다음 식의 평가는
+
+[source,text]
+----
+(cond ((> x 0) x)
+      ((= x 0) (display 'zero) 0)
+      (else (- x)))
+----
+
+다음과 같은 ``if``와 ``begin`` 식의 평가 문제로 환원됩니다.
+
+[source,text]
+----
+(if (> x 0)
+    x
+    (if (= x 0)
+        (begin (display 'zero)
+               0)
+        (- x)))
+----
+
+이처럼 ``cond``를 구현하면 평가기가 명시적으로 평가 규칙을 지정해야 하는 특수 형식의 수가 줄어들어 평가기가 훨씬 단순해집니다.
+
+``cond`` 식을 중첩된 ``if`` 식으로 변환하는 ``condToIf`` 함수는 다음과 같습니다.footnote:[모든 술어가 거짓이고 `else` 절이 없는 `cond` 식의 값은 여기서는 `false`로 정했습니다.]
+
+[source,lean]
+----
+def expandClauses (clauses : List (Expr × List Expr)) (elseBody : Option (List Expr)) : Expr :=
+  match clauses with
+  | [] =>
+      match elseBody with
+      | some actions => sequenceToExp actions
+      | none         => .bool false
+  | (pred, actions) :: rest =>
+      makeIf pred (sequenceToExp actions) (expandClauses rest elseBody)
+
+def condToIf (clauses : List (Expr × List Expr)) (elseBody : Option (List Expr)) : Expr :=
+  expandClauses clauses elseBody
+----
+
+``cond``처럼 구문 변환으로 구현하기로 선택한 식들을 **유도 식(derived expression)**이라고 부릅니다. ``let`` 식 역시 유도 식입니다(연습문제 4.6 참고).footnote:[실용적인 Lisp이나 Lean 4 같은 시스템은 평가기를 수정하지 않고도 사용자가 새로운 유도 식을 정의하고 그 구문 변환 규칙을 지정할 수 있는 기능을 제공합니다. 이러한 사용자 정의 구문 변환을 **매크로(macro)**라고 부릅니다. Lean 4의 ``macro`` 및 ``syntax`` 시스템은 이름 충돌(name-conflict)을 방지하는 위생적 매크로(hygienic macro)를 기본으로 지원합니다.]
+
+[.exercise]
+===== 연습문제 4.2
+
+루이스 리즈너(Louis Reasoner)는 S-표현식 리스트를 직접 분류하는 동적 평가기에서 ``eval``의 경우 분석 순서를 바꾸어, 프로시저 적용 검사(``application?``)를 대입이나 정의 검사보다 앞에 두려고 합니다. 보통 프로그램에는 대입이나 정의보다 프로시저 호출이 훨씬 많으므로, 이렇게 하면 인터프리터가 더 빨라질 것이라는 주장입니다.
+
+a. 루이스의 계획에는 어떤 문제가 있습니까? (힌트: `(define x 3)`을 만나면 루이스의 평가기는 어떤 일을 하게 될까요? 반면 Lean 4의 ``inductive Expr``로 파싱된 AST에서는 왜 이런 문제가 발생하지 않는지 비교해 보시오.)
+
+b. 루이스는 자신의 계획이 실패하자 실망하여, 다른 대부분의 식보다 프로시저 적용을 먼저 인식할 수 있도록 대상 언어의 문법을 바꾸려고 합니다. 프로시저 적용이 항상 `call`로 시작하도록 문법을 변경하시오. 예를 들어 `(factorial 3)` 대신 `(call factorial 3)`으로, `(+ 1 2)` 대신 `(call + 1 2)`로 쓰게 됩니다. S-표현식 파서나 ``eval``을 어떻게 수정해야 하는지 보이시오.
+
+[.exercise]
+===== 연습문제 4.3
+
+``eval``의 디스패치를 데이터 주도(data-directed) 스타일로 다시 작성하시오. 2.4절의 데이터 주도 미분 함수와 비교해 보시오. (예를 들어 S-표현식 ``inductive SExpr | atom String | list (List SExpr)``을 입력으로 받고, 특수 형식 태그 문자열을 평가 함수 ``SExpr → Env → IO Val``로 매핑하는 ``Std.HashMap String (SExpr → Env → IO Val)`` 테이블을 활용할 수 있습니다.)
+
+[.exercise]
+===== 연습문제 4.4
+
+1장에서 배운 특수 형식 `and`와 `or`의 정의를 떠올려 보시오.
+
+* `and`: 식들을 왼쪽에서 오른쪽으로 평가합니다. 어느 식이라도 거짓으로 평가되면 거짓을 반환하며 나머지 식들은 평가하지 않습니다. 모든 식이 참으로 평가되면 마지막 식의 값을 반환합니다. 식이 하나도 없으면 참을 반환합니다.
+* `or`: 식들을 왼쪽에서 오른쪽으로 평가합니다. 어느 식이라도 참으로 평가되면 그 값을 반환하며 나머지 식들은 평가하지 않습니다. 모든 식이 거짓이거나 식이 하나도 없으면 거짓을 반환합니다.
+
+``Expr``에 `.andExpr (exps : List Expr)`와 `.orExpr (exps : List Expr)`를 추가하고, 이를 직접 평가하는 ``evalAnd``와 ``evalOr``를 구현하시오. 대안으로 `and`와 `or`를 ``if``로 변환하는 유도 식(``andToIf``, ``orToIf``)으로 구현하는 방법도 보이시오.
+
+[.exercise]
+===== 연습문제 4.5
+
+Scheme은 `cond` 절에 대해 `(⟨test⟩ => ⟨recipient⟩)`라는 추가 문법을 허용합니다. `⟨test⟩`가 참 값으로 평가되면 `⟨recipient⟩`를 평가합니다. 그 값은 인자 하나를 받는 프로시저여야 하며, 이 프로시저를 `⟨test⟩`의 평가 결과에 적용한 값이 `cond` 식의 결과가 됩니다. 예를 들어
+
+[source,text]
+----
+(cond ((assoc 'b '((a 1) (b 2))) => cadr)
+      (else false))
+----
+
+은 `2`를 반환합니다. ``inductive CondClause``를 정의하여 이 확장 문법을 지원하도록 ``cond``와 ``condToIf``를 수정하시오.
+
+[.exercise]
+===== 연습문제 4.6
+
+``let`` 식은 유도 식입니다. 왜냐하면
+
+[source,text]
+----
+(let ((<var_1> <exp_1>) ... (<var_n> <exp_n>))
+  <body>)
+----
+
+은 다음 식과 동치이기 때문입니다.
+
+[source,text]
+----
+((lambda (<var_1> ... <var_n>)
+   <body>)
+ <exp_1>
+ ...
+ <exp_n>)
+----
+
+``Expr``에 ``| letExpr (bindings : List (String × Expr)) (body : List Expr)`` 생성자를 추가하고, ``let`` 식을 위와 같은 ``lambda`` 적용으로 변환하는 ``letToCombination`` 함수를 구현한 뒤 ``eval``에 해당 분기를 추가하시오.
+
+[.exercise]
+===== 연습문제 4.7
+
+``let*``은 ``let``과 비슷하지만, 변수 바인딩이 왼쪽에서 오른쪽으로 순차적으로 일어나며 각 바인딩은 앞선 모든 바인딩이 보이는 환경에서 평가됩니다. 예를 들어
+
+[source,text]
+----
+(let* ((x 3)
+       (y (+ x 2))
+       (z (+ x y 5)))
+  (* x z))
+----
+
+은 `39`를 반환합니다. ``let*`` 식을 중첩된 ``let`` 식들로 어떻게 고쳐 쓸 수 있는지 설명하고, 이 변환을 수행하는 ``letStarToNestedLets`` 함수를 작성하시오. 연습문제 4.6에서 이미 ``let``을 구현했다면, ``eval``에
+
+[source,lean]
+----
+| .letStar bindings body => eval (letStarToNestedLets bindings body) env
+----
+
+분기만 추가하는 것으로 충분할까요, 아니면 유도 식이 아닌 기본 식까지 직접 전개해야 할까요?
+
+[.exercise]
+===== 연습문제 4.8
+
+이름 붙은 ``let``(named ``let``)은 다음과 같은 형식을 갖는 ``let``의 변형입니다.
+
+[source,text]
+----
+(let <var> <bindings> <body>)
+----
+
+`<bindings>`와 `<body>`는 일반 ``let``과 같지만, `<var>`가 `<body>` 안에서 본문이 `<body>`이고 매개변수가 `<bindings>`의 변수들인 프로시저에 바인딩됩니다. 따라서 `<var>`를 호출함으로써 `<body>`를 반복 실행할 수 있습니다. 예를 들어 1.2.2절의 반복적 피보나치 프로시저는 이름 붙은 ``let``을 사용해 다음과 같이 작성할 수 있습니다.
+
+[source,text]
+----
+(define (fib n)
+  (let fib-iter ((a 1)
+                 (b 0)
+                 (count n))
+    (if (= count 0)
+        b
+        (fib-iter (+ a b) a (- count 1)))))
+----
+
+연습문제 4.6의 ``letToCombination``을 수정하여 이름 붙은 ``let``도 지원하도록 확장하시오.
+
+[.exercise]
+===== 연습문제 4.9
+
+많은 언어가 `do`, `for`, `while`, `until` 같은 다양한 반복 구문을 지원합니다. 함수형 언어에서는 반복 프로세스를 일반 프로시저 호출로 표현할 수 있으므로 특수한 반복 구문이 계산 능력을 본질적으로 늘려 주지는 않지만, 편리하게 쓸 수 있습니다. 몇 가지 반복 구문을 설계하고 사용 예를 든 뒤, 이를 유도 식으로 구현하는 방법을 보이시오.
+
+[.exercise]
+===== 연습문제 4.10
+
+데이터 추상화 덕분에 우리는 평가할 언어의 구체적인 표면 문법과 무관한 ``eval`` 함수를 작성할 수 있었습니다. 이를 확인하기 위해, ``eval``과 ``apply``는 전혀 수정하지 않고 대상 언어의 새로운 표면 문법(예: 중위 연산자나 ML 스타일 문법)을 설계하고 ``Expr``로 변환하는 파서를 구현해 보시오.
+
+[[sec-4-1-3]]
+==== 평가기 데이터 구조
+
+평가기 구현은 식의 외부 구문뿐만 아니라 프로그램 실행 중에 평가기가 내부적으로 조작하는 데이터 구조 — 프로시저와 환경의 표현, 그리고 참과 거짓의 표현 — 도 정의해야 합니다.
+
+===== 술어 검사
+
+조건식에서는 명시적인 ``Val.bool false`` 객체가 아닌 모든 값을 참으로 간주합니다.
+
+[source,lean]
+----
+def isTrue (v : Val) : Bool :=
+  match v with
+  | .bool false => false
+  | _           => true
+
+def isFalse (v : Val) : Bool :=
+  !isTrue v
+----
+
+===== 프로시저와 런타임 값의 표현
+
+대상 언어의 식을 평가한 결과는 런타임 값 ``Val``로 표현합니다. ``Val``에는 숫자, 문자열, 불리언, 기호, 쌍(pair), 빈 리스트(``nil``), 원시 프로시저, 그리고 복합 프로시저(클로저)가 포함됩니다.
+
+원시 프로시저를 다루기 위해 다음 연산을 준비합니다.
+
+* ``applyPrimitiveProcedure (name : String) (args : List Val) : IO Val``: 주어진 원시 프로시저를 인자 값 리스트 ``args``에 적용하고 결과를 반환합니다(4.1.4절에서 구현).
+
+복합 프로시저는 매개변수 리스트, 본문 식 리스트, 그리고 환경을 묶은 ``Val.closure`` 생성자로 표현합니다.
+
+===== 환경 연산
+
+평가기는 환경을 조작하는 연산이 필요합니다. 3.2절에서 설명했듯이 환경은 프레임(frame)들의 시퀀스이며, 각 프레임은 변수와 그에 대응하는 값의 바인딩 테이블입니다. 환경 조작을 위한 네 가지 핵심 연산은 다음과 같습니다.
+
+* ``lookupVariableValue (var : String) (env : Env) : IO Val``: 환경 ``env``에서 변수 ``var``에 바인딩된 값을 반환하며, 바인딩이 없으면 오류를 발생시킵니다.
+* ``extendEnvironment (vars : List String) (vals : List Val) (baseEnv : Env) : IO Env``: ``vars``의 각 변수를 ``vals``의 대응 값에 바인딩하는 새 프레임을 만들어 ``baseEnv`` 앞에 덧붙인 새 환경을 반환합니다.
+* ``defineVariable (var : String) (val : Val) (env : Env) : IO Unit``: 환경 ``env``의 첫 번째 프레임에 ``var``와 ``val``의 바인딩을 추가(이미 있으면 갱신)합니다.
+* ``setVariableValue (var : String) (val : Val) (env : Env) : IO Unit``: 환경 ``env``에서 ``var``의 바인딩을 찾아 값을 ``val``로 변경하며, 변수가 바인딩되어 있지 않으면 오류를 발생시킵니다.
+
+Lean 4에서 대입(``set!``)과 정의(``define``)가 환경을 제자리에서(in-place) 변경할 수 있도록, 각 프레임을 ``IO.Ref``로 감싼 가변 바인딩 리스트로 표현하고 환경은 프레임들의 리스트로 표현합니다.footnote:[``Val.closure``가 ``Env``를 포함하고 ``Env``가 ``IO.Ref (List (String × Val))``을 포함하는 구조는 불투명한 참조 타입 ``IO.Ref``를 거치는 상호 재귀이므로, Lean 4 커널의 엄격한 양의성(strict positivity) 검사를 통과하려면 실제 컴파일 코드에서는 프레임 ID(``Nat``)와 힙 저장소(``Array Frame``)를 분리하거나 ``unsafe`` 지시어를 사용합니다. 이 절에서는 평가 모델의 본질을 가장 투명하게 보여 주기 위해 ``IO.Ref`` 기반의 직관적인 표기를 사용합니다.]
+
+[source,lean]
+----
+abbrev FrameData := List (String × Val)
+abbrev Frame     := IO.Ref FrameData
+abbrev Env       := List Frame
+
+inductive Val where
+  | num       (n : Float)
+  | str       (s : String)
+  | bool      (b : Bool)
+  | sym       (s : String)
+  | nil
+  | pair      (car cdr : Val)
+  | ok
+  | primitive (name : String)
+  | closure   (params : List String) (body : List Expr) (env : Env)
+
+def makeProcedure (params : List String) (body : List Expr) (env : Env) : Val :=
+  .closure params body env
+----
+
+빈 환경은 빈 리스트이며, 첫 번째 프레임과 바깥 환경(enclosing environment)은 리스트의 패턴 매칭으로 얻습니다.
+
+[source,lean]
+----
+def theEmptyEnvironment : Env := []
+
+def makeFrame (vars : List String) (vals : List Val) : IO Frame :=
+  IO.mkRef (vars.zip vals)
+
+def addBindingToFrame (var : String) (val : Val) (frame : Frame) : IO Unit :=
+  frame.modify fun bindings => (var, val) :: bindings
+----
+
+새 프레임으로 환경을 확장할 때는 매개변수 개수와 인자 개수가 일치하는지 먼저 확인하고, 일치하지 않으면 오류를 발생시킵니다.
+
+[source,lean]
+----
+def extendEnvironment (vars : List String) (vals : List Val) (baseEnv : Env) : IO Env := do
+  if vars.length == vals.length then
+    let frame ← makeFrame vars vals
+    pure (frame :: baseEnv)
+  else if vars.length < vals.length then
+    throw <| IO.userError s!"Too many arguments supplied: {vars}"
+  else
+    throw <| IO.userError s!"Too few arguments supplied: {vars}"
+----
+
+환경에서 변수를 조회할 때는 첫 번째 프레임의 바인딩 목록을 탐색합니다. 해당 변수를 찾으면 대응 값을 반환하고, 찾지 못하면 바깥 환경으로 이동해 탐색을 계속합니다. 빈 환경에 도달하면 "Unbound variable" 오류를 발생시킵니다.
+
+[source,lean]
+----
+def lookupVariableValue (var : String) (env : Env) : IO Val := do
+  match env with
+  | [] => throw <| IO.userError s!"Unbound variable: {var}"
+  | frame :: rest =>
+      let bindings ← frame.get
+      match bindings.lookup var with
+      | some v => pure v
+      | none   => lookupVariableValue var rest
+----
+
+환경에서 변수의 값을 변경할 때도 ``lookupVariableValue``와 마찬가지로 프레임들을 순회하다가 변수를 찾으면 해당 프레임의 ``IO.Ref`` 내용을 갱신합니다.
+
+[source,lean]
+----
+def updateBindings (var : String) (val : Val) : List (String × Val) → Option (List (String × Val))
+  | [] => none
+  | (k, v) :: rest =>
+      if k == var then some ((k, val) :: rest)
+      else (updateBindings var val rest).map fun r => (k, v) :: r
+
+def setVariableValue (var : String) (val : Val) (env : Env) : IO Unit := do
+  match env with
+  | [] => throw <| IO.userError s!"Unbound variable -- SET!: {var}"
+  | frame :: rest =>
+      let bindings ← frame.get
+      match updateBindings var val bindings with
+      | some updated => frame.set updated
+      | none         => setVariableValue var val rest
+----
+
+변수를 정의할 때는 첫 번째 프레임에서만 검색하여 이미 바인딩이 있으면 값을 갱신하고, 없으면 첫 번째 프레임에 새 바인딩을 추가합니다.
+
+[source,lean]
+----
+def defineVariable (var : String) (val : Val) (env : Env) : IO Unit := do
+  match env with
+  | [] => throw <| IO.userError "Empty environment -- DEFINE"
+  | frame :: _ =>
+      let bindings ← frame.get
+      match updateBindings var val bindings with
+      | some updated => frame.set updated
+      | none         => addBindingToFrame var val frame
+----
+
+여기서 구현한 방법은 환경을 표현하는 여러 타당한 방법 중 하나일 뿐입니다. 데이터 추상화를 통해 평가기의 나머지 부분을 환경의 세부 표현으로부터 격리해 두었으므로, 원한다면 언제든 환경 표현을 교체할 수 있습니다(연습문제 4.11 참고). 상용 언어 시스템에서는 환경 연산 — 특히 변수 조회 — 의 속도가 전체 성능에 큰 영향을 미칩니다. 지금의 표현은 개념적으로 단순하지만, 변수를 찾기 위해 여러 프레임을 순차 탐색해야 하므로 상용 시스템에서는 보통 사용하지 않습니다.footnote:[이 표현의 단점은 변수의 바인딩을 찾기 위해 많은 프레임을 탐색해야 할 수 있다는 점입니다(이를 **깊은 바인딩(deep binding)**이라고 합니다). 이러한 비효율을 피하는 한 가지 방법은 5.5.6절에서 다룰 **어휘 주소 지정(lexical addressing)** 전략을 사용하는 것입니다.]
+
+[.exercise]
+===== 연습문제 4.11
+
+위에서는 프레임을 이름-값 쌍들의 리스트 ``List (String × Val)``로 표현했습니다. 반대로 원서처럼 프레임을 두 개의 리스트 쌍 ``(List String × List Val)``으로 표현하거나, ``Std.HashMap String Val``으로 표현하도록 환경 연산들을 다시 작성하고 성능 차이를 비교하시오.
+
+[.exercise]
+===== 연습문제 4.12
+
+``setVariableValue``, ``defineVariable``, ``lookupVariableValue``는 모두 환경 구조를 순회하는 공통 패턴을 공유합니다. 이 공통 패턴을 포착하는 추상 고차 함수를 정의하고, 세 함수를 그 추상화를 사용해 다시 정의하시오.
+
+[.exercise]
+===== 연습문제 4.13
+
+우리 언어는 ``define``으로 변수 바인딩을 새로 만들 수는 있지만 바인딩을 제거하는 방법은 제공하지 않습니다. 주어진 기호의 바인딩을 환경에서 제거하는 특수 형식 ``make-unbound!``를 평가기에 구현하시오. 이 명세는 완전히 결정되어 있지 않습니다. 예를 들어 첫 번째 프레임의 바인딩만 제거해야 할까요, 아니면 바깥 프레임까지 탐색해야 할까요? 명세를 완성하고 자신이 내린 선택을 정당화하시오.
+
+[[sec-4-1-4]]
+==== 프로그램으로서의 평가기 실행
+
+이제 우리 손에는 식이 어떻게 평가되는지를 Lean 4로 기술한 평가기 프로그램이 있습니다. 평가기를 프로그램으로 표현했을 때의 큰 장점은 그것을 실제로 **실행**할 수 있다는 점입니다. 이를 통해 Lean 4 안에서 미니 함수형 언어가 식을 평가하는 살아 있는 모델을 얻을 수 있으며, 뒤에서 살펴볼 다양한 평가 규칙을 실험하는 토대로 삼을 수 있습니다.
+
+우리 평가기는 식을 궁극적으로 원시 프로시저의 적용으로 환원합니다. 따라서 평가기를 실행하기 위해 필요한 것은 원시 프로시저의 적용을 기반 언어인 Lean 4의 연산으로 연결해 주는 메커니즘뿐입니다.
+
+``eval``이 원시 프로시저 호출의 연산자를 평가했을 때 ``apply``에 넘길 객체를 찾을 수 있도록, 각 원시 프로시저 이름에 대한 바인딩을 전역 환경에 마련해 두어야 합니다. 또한 평가할 식에서 `true`와 `false`를 변수처럼 사용할 수 있도록 전역 환경에 이들의 바인딩도 함께 넣어 둡니다.
+
+[source,lean]
+----
+def primitiveProcedureNames : List String :=
+  ["+", "-", "*", "/", "=", "<", ">", "cons", "car", "cdr", "null?", "display", "newline"]
+
+def primitiveProcedureObjects : List Val :=
+  primitiveProcedureNames.map Val.primitive
+
+def setupEnvironment : IO Env := do
+  let initialEnv ← extendEnvironment
+    primitiveProcedureNames
+    primitiveProcedureObjects
+    theEmptyEnvironment
+  defineVariable "true" (.bool true) initialEnv
+  defineVariable "false" (.bool false) initialEnv
+  pure initialEnv
+----
+
+원시 프로시저를 적용하는 ``applyPrimitiveProcedure``는 이름에 따라 Lean 4의 대응 연산을 실행합니다.footnote:[기반 언어인 Lean 4에서 정의된 어떤 함수라도 메타순환 평가기의 원시 프로시저로 등록할 수 있습니다. 원시 프로시저의 이름이 기반 언어의 이름과 같을 필요도 없습니다. 예를 들어 `first`를 `car`에 연결하거나 `square`를 원시 연산으로 추가할 수도 있습니다.]
+
+[source,lean]
+----
+def applyPrimitiveProcedure (name : String) (args : List Val) : IO Val :=
+  match name, args with
+  | "+", [.num a, .num b] => pure (.num (a + b))
+  | "-", [.num a, .num b] => pure (.num (a - b))
+  | "-", [.num a]         => pure (.num (-a))
+  | "*", [.num a, .num b] => pure (.num (a * b))
+  | "/", [.num a, .num b] =>
+      if b == 0.0 then throw <| IO.userError "Division by zero"
+      else pure (.num (a / b))
+  | "=", [.num a, .num b] => pure (.bool (a == b))
+  | "<", [.num a, .num b] => pure (.bool (a < b))
+  | ">", [.num a, .num b] => pure (.bool (a > b))
+  | "cons", [a, b]        => pure (.pair a b)
+  | "car", [.pair a _]    => pure a
+  | "cdr", [.pair _ b]    => pure b
+  | "null?", [.nil]       => pure (.bool true)
+  | "null?", [_]          => pure (.bool false)
+  | "display", [v]        => do IO.print (valToString v); pure .ok
+  | "newline", []         => do IO.println ""; pure .ok
+  | _, _ =>
+      throw <| IO.userError s!"Invalid primitive application: {name}"
+----
+
+메타순환 평가기를 편리하게 실행하기 위해, 대화형 시스템의 읽기-평가-출력 루프(REPL)를 모델링하는 **드라이버 루프(driver loop)**를 제공합니다. 이 루프는 입력 프롬프트를 출력하고, 입력 식을 읽어 파싱한 뒤 전역 환경에서 평가하고, 결과를 출력 프롬프트와 함께 표시합니다.
+
+[source,lean]
+----
+def inputPrompt  : String := ";;; M-Eval input:"
+def outputPrompt : String := ";;; M-Eval value:"
+
+def userPrint (v : Val) : IO Unit :=
+  match v with
+  | .closure params _ _ =>
+      IO.println s!"<compound-procedure params={params} <procedure-env>>"
+  | other =>
+      IO.println (valToString other)
+
+partial def driverLoop (globalEnv : Env) : IO Unit := do
+  IO.println s!"\n{inputPrompt}"
+  let stdin ← IO.getStdin
+  let line ← stdin.getLine
+  if line.trim.isEmpty then
+    pure ()
+  else
+    match parseExpr line with
+    | .error err =>
+        IO.println s!"Parse error: {err}"
+    | .ok exp =>
+        let output ← eval exp globalEnv
+        IO.println outputPrompt
+        userPrint output
+    driverLoop globalEnv
+----
+
+복합 프로시저를 출력할 때 전용 출력 함수 ``userPrint``를 사용하는 이유는, 클로저가 담고 있는 환경이 매우 크거나 심지어 순환 참조를 포함할 수 있어 환경 전체를 출력하지 않기 위해서입니다.
+
+이제 전역 환경을 초기화하고 드라이버 루프를 시작하면 평가기를 바로 실행할 수 있습니다. 다음은 실행 대화의 예입니다.
+
+[source,text]
+----
+;;; M-Eval input:
+(define (append x y)
+  (if (null? x)
+      y
+      (cons (car x)
+            (append (cdr x) y))))
+;;; M-Eval value:
+ok
+
+;;; M-Eval input:
+(append '(a b c) '(d e f))
+;;; M-Eval value:
+(a b c d e f)
+----
+
+[.exercise]
+===== 연습문제 4.14
+
+에바 루 에이터(Eva Lu Ator)와 루이스 리즈너(Louis Reasoner)가 각각 메타순환 평가기로 실험을 하고 있습니다. 에바는 드라이버 루프에 대상 언어 문법으로 `map`의 정의를 직접 입력한 뒤 이를 사용하는 테스트 프로그램을 실행했고, 모두 잘 작동했습니다. 반면 루이스는 기반 언어(Lean 4)의 ``List.map``을 평가기의 원시 프로시저로 직접 등록했습니다. 그런데 루이스가 `map`을 실행하자 모든 것이 엉망이 되어 버렸습니다. 에바의 `map`은 잘 작동하는데 루이스의 `map`은 왜 실패하는지 설명하시오.
+
+[[sec-4-1-5]]
+==== 프로그램으로서의 데이터
+
+프로그램을 평가하는 프로그램을 이해할 때는 비유를 떠올려 보면 도움이 됩니다. 프로그램의 의미에 대한 한 가지 동작적 관점은, 프로그램을 하나의 추상적(어쩌면 무한히 큰) 기계에 대한 설계도(description)로 보는 것입니다. 예를 들어 익숙한 팩토리얼 계산 프로그램을 생각해 봅시다.
+
+[source,text]
+----
+(define (factorial n)
+  (if (= n 1)
+      1
+      (* (factorial (- n 1)) n)))
+----
+
+우리는 이 프로그램을 1을 빼는 부품, 곱하는 부품, 같음을 검사하는 부품, 두 갈래 스위치, 그리고 또 다른 팩토리얼 기계가 서로 연결된 기계의 설계도로 볼 수 있습니다. (팩토리얼 기계는 그 내부에 또 다른 팩토리얼 기계를 포함하므로 무한합니다.) 그림 4.2는 이 부품들이 어떻게 배선되어 있는지 보여 주는 팩토리얼 기계의 흐름도입니다.
+
+.그림 4.2: 추상 기계로 바라본 `factorial` 프로그램.
+[literal]
+....
+                n
+                │
+        ┌───────┼───────────┐
+        │       ▼           │
+        │   ┌───────┐       │
+        │   │  = 1  │       │
+        │   └───┬───┘       │
+        │       │           ▼
+        │       │      ┌─────────┐
+        │       │      │  (- 1)  │
+        │       │      └────┬────┘
+        │       │           ▼
+        │       │    ┌─────────────┐
+        │       │    │  factorial  │
+        │       │    └──────┬──────┘
+        │       │           ▼
+        │       │       ┌───────┐
+        └───────┼──────►│   *   │
+                │       └───┬───┘
+            ┌───▼───┐       │
+        1 ──┤스위치 ├───◄───┘
+            └───┬───┘
+                ▼
+               n!
+....
+
+마찬가지로 우리는 평가기를 **기계의 설계도를 입력으로 받는 매우 특별한 기계**로 볼 수 있습니다. 이 입력이 주어지면 평가기는 스스로를 구성하여 그 설계도가 기술하는 기계를 에뮬레이션(모방)합니다. 예를 들어 그림 4.3처럼 평가기에 `factorial`의 정의를 입력으로 넘겨주면, 평가기는 팩토리얼을 계산할 수 있게 됩니다.
+
+.그림 4.3: 팩토리얼 기계를 에뮬레이션하는 평가기.
+[literal]
+....
+   factorial의 정의
+         │
+         ▼
+   ┌───────────┐
+   │  평가기    │
+   │  (eval)   │
+   └─────┬─────┘
+     ▲   │
+     │   ▼
+     n   n!
+....
+
+이러한 관점에서 보면 우리의 평가기는 **만능 기계(universal machine)**입니다. 어떤 기계든 프로그램으로 기술되기만 하면 평가기는 그 기계를 모방할 수 있습니다.footnote:[기계들이 특정 언어로 기술된다는 사실은 본질적이지 않습니다. 우리 평가기에 C 언어 같은 다른 언어의 평가기로 동작하는 프로그램을 입력으로 주면, 우리 평가기는 C 평가기를 에뮬레이션하고, 그 C 평가기는 다시 C로 기술된 어떤 기계든 에뮬레이션할 수 있습니다. 한국어나 영어 같은 자연어가 사람에게 기계의 설명을 전달하는 수단이듯, 프로그래밍 언어는 컴퓨터에 기계의 설명을 전달하는 수단입니다. **만능** 기계란 적절한 설계도만 주어지면 기술 가능한 모든 기계를 모방할 수 있는 기계입니다.] 이것은 실로 놀라운 사실입니다. 전기 회로를 위한 유사한 평가기를 상상해 보십시오. 그것은 필터 같은 다른 회로의 설계도를 인코딩한 신호를 입력으로 받아, 그 설계도대로 필터처럼 동작하는 전기 회로일 것입니다. 그런 만능 전기 회로는 상상하기 어려울 만큼 복잡할 것입니다. 반면 프로그램 평가기는 놀라울 정도로 간결한 프로그램입니다.footnote:[상대적으로 단순한 프로그램으로 구현된 평가기가 자신보다 훨씬 복잡한 프로그램들을 에뮬레이션할 수 있다는 사실은 때로 직관에 어긋나 보입니다. 만능 기계의 존재는 컴퓨터 과학에서 매우 깊고 근본적인 개념이며, 1936년 앨런 튜링(Alan Turing)에 의해 처음으로 명확히 정식화되었습니다. 이 주제에 대한 명쾌한 입문서는 Minsky(1967)를 참고하기 바랍니다.]
+
+평가기의 또 다른 놀라운 측면은, 평가기가 프로그래밍 언어가 조작하는 데이터 객체와 프로그래밍 언어 그 자체 사이의 다리 역할을 한다는 점입니다. 평가기 프로그램이 실행 중이고 사용자가 식을 입력해 결과를 관찰하고 있다고 상상해 봅시다. 사용자의 관점에서 `(* x x)` 같은 입력은 평가기가 실행해야 할 프로그래밍 언어의 식입니다. 그러나 평가기의 관점에서 그 식은 단지 정해진 규칙에 따라 조작되는 데이터 구조(``Expr.app (.var "*") [.var "x", .var "x"]``)일 뿐입니다.
+
+사용자의 프로그램이 곧 평가기의 데이터라는 사실은 혼란의 원인이 아니라 강력한 도구가 됩니다. 실제로 ``eval``을 프로그램 안에서 직접 호출할 수 있게 하면 데이터 객체를 식으로서 동적으로 평가할 수 있습니다. 예를 들어 Lean 4에서 다음 두 식은 모두 `25`를 반환합니다.
+
+[source,lean]
+----
+-- 직접 구성한 AST를 평가
+let e1 : Expr := .app (.var "*") [.num 5, .num 5]
+let v1 ← eval e1 globalEnv   -- Val.num 25.0
+
+-- 데이터 조합으로 식을 만들어 평가
+let makeMul (a b : Expr) : Expr := .app (.var "*") [a, b]
+let v2 ← eval (makeMul (.num 5) (.num 5)) globalEnv  -- Val.num 25.0
+----
+
+[.exercise]
+===== 연습문제 4.15
+
+인자 하나를 받는 프로시저 `p`와 객체 `a`가 주어졌을 때, 식 `(p a)`를 평가하여 (오류로 종료하거나 무한 루프에 빠지지 않고) 값을 반환하면 `p`가 `a`에서 **정지한다(halt)**고 말합니다. 임의의 프로시저 `p`와 객체 `a`에 대해 `p`가 `a`에서 정지하는지를 올바르게 판별하는 프로시저 `halts?`를 작성하는 것은 불가능함을 보이시오. 다음 추론을 사용하시오. 만약 그러한 프로시저 `halts?`가 존재한다면 다음과 같은 프로그램을 작성할 수 있을 것입니다.
+
+[source,text]
+----
+(define (run-forever) (run-forever))
+
+(define (try p)
+  (if (halts? p p)
+      (run-forever)
+      'halted))
+----
+
+이제 식 `(try try)`를 평가하면 어떤 일이 일어나는지 분석하시오.
+
+[[sec-4-1-6]]
+==== 내부 정의
+
+우리의 평가 환경 모델과 메타순환 평가기는 정의(``define``)를 순차적으로 실행하며 환경 프레임을 한 번에 하나씩 확장합니다. 이는 프로시저 적용과 새 프로시저 정의를 자유롭게 섞어 쓰는 대화형 개발 환경에서는 매우 편리합니다. 그러나 1.1.8절에서 도입한 블록 구조(block structure)를 구현하기 위한 **내부 정의(internal definition)**를 주의 깊게 생각해 보면, 환경을 이름 하나씩 순차적으로 확장하는 방식이 국소 변수를 정의하는 최선의 방법이 아님을 알 수 있습니다.
+
+다음과 같이 내부 정의를 포함하는 프로시저를 살펴봅시다.
+
+[source,text]
+----
+(define (f x)
+  (define (even? n)
+    (if (= n 0)
+        true
+        (odd? (- n 1))))
+  (define (odd? n)
+    (if (= n 0)
+        false
+        (even? (- n 1))))
+  <f 본문의 나머지>)
+----
+
+여기서 우리의 의도는 `even?`의 본문에 등장하는 이름 `odd?`가 `even?` 뒤에 정의된 프로시저 `odd?`를 가리키도록 하는 것입니다. 이름 `odd?`의 유효 범위(scope)는 `odd?`의 `define`이 나타나는 지점 이후만이 아니라 `f` 본문 전체입니다. 특히 `odd?` 역시 `even?`을 이용해 정의되어 — 즉 `even?`과 `odd?`가 상호 재귀(mutually recursive) 프로시저이므로 — 두 `define`을 만족스럽게 해석하는 유일한 방법은 `even?`과 `odd?`라는 이름이 환경에 **동시에** 추가되는 것으로 간주하는 것입니다. 더 일반적으로, 블록 구조에서 국소 이름의 유효 범위는 그 `define`이 평가되는 프로시저 본문 전체입니다.
+
+우연히도 우리 인터프리터는 `f`의 호출을 올바르게 평가하기는 합니다. 내부 프로시저 정의들이 본문 맨 앞에 놓여 있으므로, 모든 내부 프로시저가 정의될 때까지는 그 프로시저들을 실제로 호출하지 않기 때문입니다. 따라서 `even?`이 실행될 시점에는 이미 `odd?`가 정의되어 있습니다. 실제로 내부 정의가 본문의 맨 앞에 오고, 정의되는 변수의 값 식을 평가하는 동안 정의된 변수들을 실제로 사용하지 않는다면, 순차적 평가 메커니즘도 동시 정의 메커니즘과 같은 결과를 줍니다. (이 제약을 지키지 않아 순차 정의와 동시 정의가 달라지는 예는 연습문제 4.19를 참고하시오.)footnote:[프로그램이 이러한 우연한 순차 평가 메커니즘에 의존하지 않도록 하기 위해, 언어 표준은 내부 정의가 본문 맨 앞에 와야 하며 정의를 평가하는 동안 서로의 값을 사용하지 말아야 한다고 규정합니다. 이 선택은 얼핏 '잘못 작성된' 프로그램에만 영향을 미치는 사소한 문제처럼 보이지만, 5.5.6절에서 컴파일러를 구현할 때 내부 정의에 동시 유효 범위 모델을 적용하면 까다로운 문제들을 깔끔하게 피할 수 있음을 보게 될 것입니다.]
+
+그러나 내부적으로 정의된 이름들이 진정한 동시 유효 범위를 갖도록 처리하는 간단한 방법이 있습니다. 값 식을 하나라도 평가하기 전에 현재 환경에 들어갈 모든 국소 변수를 미리 생성해 두는 것입니다. 이를 구현하는 한 가지 방법은 ``lambda`` 식에 대한 구문 변환입니다. ``lambda`` 식의 본문을 평가하기 전에 본문 안의 모든 내부 정의를 **스캔하여 제거(scan out)**합니다. 내부적으로 정의된 변수들은 먼저 ``let``으로 생성된 뒤 대입(``set!``)을 통해 값을 할당받습니다. 예를 들어 다음 프로시저는
+
+[source,text]
+----
+(lambda <vars>
+  (define u <e1>)
+  (define v <e2>)
+  <e3>)
+----
+
+다음과 같이 변환됩니다.
+
+[source,text]
+----
+(lambda <vars>
+  (let ((u '*unassigned*)
+        (v '*unassigned*))
+    (set! u <e1>)
+    (set! v <e2>)
+    <e3>))
+----
+
+여기서 `*unassigned*`(Lean 4에서는 전용 생성자 ``Val.unassigned``로 표현할 수 있습니다)는 아직 값이 대입되지 않은 변수를 참조하려 할 때 변수 조회가 오류를 발생시키도록 만드는 특별한 표시 값입니다.
+
+내부 정의를 스캔하는 또 다른 전략은 연습문제 4.18에 제시되어 있습니다. 위의 변환과 달리 그 전략은 정의되는 변수들의 값 식을 평가할 때 다른 정의된 변수의 값을 사용하지 못하도록 제약을 강제합니다.footnote:[언어 표준은 구현 전략의 선택을 허용하며, 이 제약을 지키는 책임을 구현체가 아니라 프로그래머에게 둡니다. MIT Scheme을 비롯한 여러 구현은 본문에 제시된 변환 방식을 사용합니다.]
+
+[.exercise]
+===== 연습문제 4.16
+
+이 연습문제에서는 방금 설명한 내부 정의 해석 방법을 구현합니다. 평가기가 ``let``을 지원한다고 가정합니다(연습문제 4.6 참고).
+
+a. ``Val``에 ``| unassigned`` 생성자를 추가하고, ``lookupVariableValue``(4.1.3절)가 찾아낸 값이 ``Val.unassigned``이면 오류를 발생시키도록 수정하시오.
+
+b. 프로시저 본문 ``List Expr``을 받아 위에서 설명한 변환을 수행하여 내부 정의가 없는 동치 본문을 반환하는 함수 ``scanOutDefines : List Expr → List Expr``을 작성하시오. (내부 정의가 하나도 없으면 본문을 그대로 반환해야 합니다.)
+
+c. ``scanOutDefines``를 인터프리터에 설치하시오. ``makeProcedure``와 ``apply``(본문 실행 시점) 중 어느 곳에 설치하는 것이 더 나은가요? 그 이유는 무엇입니까?
+
+[.exercise]
+===== 연습문제 4.17
+
+본문의 프로시저에서 `<e3>`을 평가할 때 유효한 환경의 다이어그램을 그려, 정의를 순차적으로 해석할 때와 내부 정의를 스캔하여 제거했을 때의 환경 구조를 비교하시오. 변환된 프로그램에서는 왜 프레임이 하나 더 생깁니까? 이러한 환경 구조의 차이가 올바른 프로그램의 동작에는 결코 영향을 미치지 않는 이유를 설명하시오. 또한 추가 프레임을 만들지 않고도 내부 정의에 대해 "동시" 유효 범위 규칙을 구현하는 방법을 설계하시오.
+
+[.exercise]
+===== 연습문제 4.18
+
+본문의 예제를 다음과 같이 변환하는 대안적인 스캔 전략을 생각해 보시오.
+
+[source,text]
+----
+(lambda <vars>
+  (let ((u '*unassigned*)
+        (v '*unassigned*))
+    (let ((a <e1>)
+          (b <e2>))
+      (set! u a)
+      (set! v b))
+    <e3>))
+----
+
+여기서 `a`와 `b`는 사용자 프로그램에 나타나지 않는, 인터프리터가 새로 생성한 변수 이름입니다. 3.5.4절의 `solve` 프로시저를 살펴봅시다.
+
+[source,text]
+----
+(define (solve f y0 dt)
+  (define y (integral (delay dy) y0 dt))
+  (define dy (stream-map f y))
+  y)
+----
+
+내부 정의를 이 연습문제의 방식대로 스캔하면 `solve`가 작동할까요? 본문의 방식대로 스캔하면 어떨까요? 이유를 설명하시오.
+
+[.exercise]
+===== 연습문제 4.19
+
+벤 비트디들(Ben Bitdiddle), 알리사 해커(Alyssa P. Hacker), 에바 루 에이터(Eva Lu Ator)가 다음 식의 평가 결과에 대해 논쟁하고 있습니다.
+
+[source,text]
+----
+(let ((a 1))
+  (define (f x)
+    (define b (+ a x))
+    (define a 5)
+    (+ a b))
+  (f 10))
+----
+
+벤은 `define`의 순차 규칙에 따라 `b`가 11로 정의되고 그다음 `a`가 5로 정의되므로 결과는 16이어야 한다고 주장합니다. 알리사는 상호 재귀를 위해 내부 프로시저 정의에는 동시 유효 범위 규칙이 필요하며, 프로시저 이름과 다른 변수 이름을 다르게 취급하는 것은 불합리하므로 연습문제 4.16의 메커니즘을 따라야 한다고 반박합니다. 이에 따르면 `b`를 계산할 때 `a`가 아직 미할당 상태이므로 오류가 발생해야 합니다. 에바는 세 번째 의견을 냅니다. `a`와 `b`의 정의가 진정으로 동시적이라면 `b`를 평가할 때 `a`의 값으로 5가 사용되어야 하므로 `a`는 5, `b`는 15, 결과는 20이어야 한다는 것입니다. 여러분은 누구의 견해를 지지합니까? 에바가 원하는 대로 동작하도록 내부 정의를 구현할 방법을 고안할 수 있습니까?footnote:[MIT Scheme의 구현자들은 다음과 같은 근거로 알리사의 편을 듭니다. 원리적으로는 에바가 옳지만, 에바가 요구하는 동작을 일반적이고 효율적으로 구현하기는 어렵습니다. 그런 메커니즘이 없는 상태에서는 (벤처럼) 잘못된 답을 내놓는 것보다 까다로운 동시 정의 경우에 (알리사처럼) 오류를 발생시키는 편이 더 낫습니다.]
+
+[.exercise]
+===== 연습문제 4.20
+
+내부 정의는 겉보기에는 순차적이지만 실제로는 동시적이기 때문에, 일부 사람들은 내부 정의를 아예 피하고 대신 특수 형식 `letrec`을 사용합니다. `letrec`은 `let`처럼 보이지만 바인딩하는 변수들이 서로 동시에 바인딩되며 같은 유효 범위를 공유합니다. 앞선 예제 프로시저 `f`는 내부 정의 없이 완전히 같은 의미로 다음과 같이 쓸 수 있습니다.
+
+[source,text]
+----
+(define (f x)
+  (letrec ((even?
+            (lambda (n)
+              (if (= n 0)
+                  true
+                  (odd? (- n 1)))))
+           (odd?
+            (lambda (n)
+              (if (= n 0)
+                  false
+                  (even? (- n 1))))))
+    <f 본문의 나머지>))
+----
+
+`letrec` 식은 `(letrec ((⟨var_1⟩ ⟨exp_1⟩) ... (⟨var_n⟩ ⟨exp_n⟩)) ⟨body⟩)` 형태를 가지며, 초기값 식 `⟨exp_k⟩`들이 모든 `letrec` 바인딩을 포함하는 환경에서 평가되는 `let`의 변형입니다. 이를 통해 `even?`과 `odd?`의 상호 재귀나 다음과 같은 10! 계산이 가능해집니다.
+
+[source,text]
+----
+(letrec ((fact
+          (lambda (n)
+            (if (= n 1)
+                1
+                (* n (fact (- n 1)))))))
+  (fact 10))
+----
+
+a. 본문이나 연습문제 4.18의 방식처럼 `letrec` 변수를 `let`으로 먼저 생성한 뒤 `set!`으로 값을 대입하도록 변환함으로써 `letrec`을 유도 식(``letrecToLet``)으로 구현하시오.
+
+b. 루이스 리즈너는 내부 정의를 둘러싼 소동이 이해되지 않습니다. 그가 보기에 프로시저 안에서 `define`을 쓰고 싶지 않다면 그냥 `let`을 쓰면 될 것 같습니다. 이 연습문제처럼 정의된 `f`로 `(f 5)`를 평가할 때 `<f 본문의 나머지>`가 평가되는 환경 다이어그램을 그리고, `letrec` 대신 `let`을 썼을 때의 환경 다이어그램과 비교하여 루이스의 추론에 어떤 허점이 있는지 보이시오.
+
+[.exercise]
+===== 연습문제 4.21
+
+놀랍게도 연습문제 4.20에서 루이스가 품었던 직관은 어느 정도 맞았습니다. `letrec`이나 심지어 `define`조차 쓰지 않고도 재귀 프로시저를 명세하는 것이 실제로 가능합니다. 다만 그 방법은 루이스가 상상한 것보다 훨씬 미묘합니다. 다음 식은 재귀 팩토리얼 프로시저를 적용하여 10!을 계산합니다.footnote:[이 예제는 `define` 없이 재귀 프로시저를 정식화하는 기법을 보여 줍니다. 이런 종류의 가장 일반적인 기법은 **Y 연산자(Y combinator)**이며, 순수 람다 계산법(pure lambda-calculus)만으로 재귀를 구현할 수 있게 해 줍니다(Stoy 1977, Gabriel 1988 참고).]
+
+[source,text]
+----
+((lambda (n)
+   ((lambda (fact)
+      (fact fact n))
+    (lambda (ft k)
+      (if (= k 1)
+          1
+          (* k (ft ft (- k 1)))))))
+ 10)
+----
+
+a. 이 식을 우리의 Lean 4 평가기로 평가하여 실제로 팩토리얼(3628800)을 계산하는지 확인하시오. 그리고 같은 원리로 피보나치 수를 계산하는 식을 고안하시오.
+
+b. 상호 재귀 내부 정의를 포함하는 다음 프로시저를 살펴봅시다.
+
+[source,text]
+----
+(define (f x)
+  (define (even? n)
+    (if (= n 0)
+        true
+        (odd? (- n 1))))
+  (define (odd? n)
+    (if (= n 0)
+        false
+        (even? (- n 1))))
+  (even? x))
+----
+
+빈칸 `<??>`을 채워, 내부 정의도 `letrec`도 사용하지 않는 대안 정의를 완성하시오.
+
+[source,text]
+----
+(define (f x)
+  ((lambda (even? odd?)
+     (even? even? odd? x))
+   (lambda (ev? od? n)
+     (if (= n 0) true (od? <??> <??> <??>)))
+   (lambda (ev? od? n)
+     (if (= n 0) false (ev? <??> <??> <??>)))))
+----
+
+[[sec-4-1-7]]
+==== 구문 분석과 실행의 분리
+
+지금까지 구현한 평가기는 간결하지만, 식의 구문 분석(syntactic analysis)과 실행(execution)이 뒤섞여 있기 때문에 매우 비효율적입니다. 프로그램이 여러 번 실행되면 그 구문도 매번 다시 분석됩니다. 예를 들어 다음 `factorial` 정의로 `(factorial 4)`를 평가하는 상황을 생각해 봅시다.
+
+[source,text]
+----
+(define (factorial n)
+  (if (= n 1)
+      1
+      (* (factorial (- n 1)) n)))
+----
+
+`factorial`이 호출될 때마다 평가기는 본문이 `if` 식임을 다시 판별하고 술어를 추출해야 합니다. 그제야 술어를 평가하고 분기할 수 있습니다. 또한 `(* (factorial (- n 1)) n)`이나 부분식 `(factorial (- n 1))`, `(- n 1)`을 평가할 때마다 평가기는 `eval`의 경우 분석을 다시 수행하여 그것이 프로시저 적용임을 확인하고 연산자와 피연산자를 꺼내야 합니다. 이 분석을 매번 반복하는 것은 큰 낭비입니다.
+
+구문 분석을 **단 한 번만** 수행하도록 평가기를 변환하면 효율을 크게 높일 수 있습니다.footnote:[이 기법은 5장에서 다룰 컴파일(compilation) 과정의 핵심 일부입니다. 조너선 리스(Jonathan Rees)는 1982년경 T 프로젝트에서 이와 같은 Scheme 인터프리터를 작성했고(Rees and Adams 1982), 마크 필리(Marc Feeley, 1986)도 석사 논문에서 이 기법을 독립적으로 고안했습니다.] 식과 환경을 함께 받던 ``eval``을 두 단계로 나눕니다. ``analyze`` 함수는 식(``Expr``)만 받아 구문 분석을 수행하고, 분석된 식을 실행하는 일을 캡슐화한 새 함수 — **실행 프로시저(execution procedure)** — 를 반환합니다. 실행 프로시저는 환경(``Env``)을 인자로 받아 실제 평가를 완료합니다. 즉, 실행 프로시저의 타입은 ``Env → IO Val``입니다. 어떤 식에 대해 ``analyze``는 딱 한 번만 호출되지만, 그 결과인 실행 프로시저는 여러 번 호출될 수 있으므로 작업량이 크게 줄어듭니다.
+
+분석과 실행을 분리하면 ``eval``은 다음과 같이 간단해집니다.
+
+[source,lean]
+----
+abbrev ExecProc := Env → IO Val
+
+def eval (exp : Expr) (env : Env) : IO Val :=
+  (analyze exp) env
+----
+
+``analyze``의 결과는 환경에 적용할 실행 프로시저(``ExecProc``)입니다. ``analyze``는 4.1.1절의 원래 ``eval``과 같은 경우 분석을 수행하지만, 각 분기에서 호출하는 함수들은 전체 평가가 아니라 구문 분석만 수행합니다.
+
+[source,lean]
+----
+partial def analyze (exp : Expr) : ExecProc :=
+  match exp with
+  | .num n          => analyzeSelfEvaluating (.num n)
+  | .str s          => analyzeSelfEvaluating (.str s)
+  | .bool b         => analyzeSelfEvaluating (.bool b)
+  | .quote datum    => analyzeQuoted datum
+  | .var name       => analyzeVariable name
+  | .set name val   => analyzeAssignment name val
+  | .define name val => analyzeDefinition name val
+  | .ifExpr p c a   => analyzeIf p c a
+  | .lambda ps body => analyzeLambda ps body
+  | .begin exps     => analyzeSequence exps
+  | .cond cls alt   => analyze (condToIf cls alt)
+  | .app op args    => analyzeApplication op args
+----
+
+가장 단순한 구문 분석 함수는 자기 평가 식을 처리합니다. 환경 인자를 무시하고 값을 그대로 반환하는 실행 프로시저를 돌려줍니다.
+
+[source,lean]
+----
+def analyzeSelfEvaluating (v : Val) : ExecProc :=
+  fun _env => pure v
+----
+
+인용 식의 경우, 실행 단계가 아니라 분석 단계에서 단 한 번만 인용 데이터를 런타임 값으로 변환해 둠으로써 약간의 효율을 얻을 수 있습니다.
+
+[source,lean]
+----
+def analyzeQuoted (datum : Expr) : ExecProc :=
+  let qval := exprToVal datum
+  fun _env => pure qval
+----
+
+변수의 값을 찾는 일은 환경을 알아야 하므로 여전히 실행 단계에서 수행해야 합니다.footnote:[하지만 변수 탐색에서도 구문 분석 단계에서 미리 처리할 수 있는 중요한 부분이 있습니다. 5.5.6절에서 보게 되겠지만, 환경 구조에서 변수의 값이 놓일 정확한 위치를 분석 시점에 결정해 두면 실행 시에 변수 이름으로 환경을 탐색할 필요가 없어집니다.]
+
+[source,lean]
+----
+def analyzeVariable (name : String) : ExecProc :=
+  fun env => lookupVariableValue name env
+----
+
+``analyzeAssignment`` 역시 실제 변수 갱신은 환경이 주어지는 실행 시점까지 미뤄야 합니다. 그러나 대입할 값 식(``valExp``)은 분석 단계에서 재귀적으로 단 한 번만 분석해 둘 수 있으므로 효율이 크게 향상됩니다. 정의(``analyzeDefinition``)도 마찬가지입니다.
+
+[source,lean]
+----
+def analyzeAssignment (var : String) (valExp : Expr) : ExecProc :=
+  let vproc := analyze valExp
+  fun env => do
+    let v ← vproc env
+    setVariableValue var v env
+    pure .ok
+
+def analyzeDefinition (var : String) (valExp : Expr) : ExecProc :=
+  let vproc := analyze valExp
+  fun env => do
+    let v ← vproc env
+    defineVariable var v env
+    pure .ok
+----
+
+``if`` 식에서는 분석 시점에 술어, 귀결부, 대안부를 모두 미리 분석해 둡니다.
+
+[source,lean]
+----
+def analyzeIf (pred cons alt : Expr) : ExecProc :=
+  let pproc := analyze pred
+  let cproc := analyze cons
+  let aproc := analyze alt
+  fun env => do
+    if isTrue (← pproc env) then
+      cproc env
+    else
+      aproc env
+----
+
+``lambda`` 식의 분석도 큰 효율 이득을 가져옵니다. ``lambda``를 평가해 만들어진 프로시저가 수없이 호출되더라도, 그 본문은 단 한 번만 분석되기 때문입니다. 이를 위해 분석 평가기에서는 클로저가 본문 식 리스트 대신 이미 분석된 실행 프로시저(``ExecProc``)를 저장하도록 ``Val.closure``의 본문 타입을 ``ExecProc``으로 바꿉니다.
+
+[source,lean]
+----
+def analyzeLambda (params : List String) (body : List Expr) : ExecProc :=
+  let bproc := analyzeSequence body
+  fun env => pure (makeAnalyzedProcedure params bproc env)
+----
+
+식 시퀀스(``begin``이나 ``lambda`` 본문)의 분석은 조금 더 흥미롭습니다.footnote:[시퀀스 처리에 대한 통찰은 연습문제 4.23을 참고하시오.] 시퀀스의 각 식을 분석하여 실행 프로시저들을 얻은 뒤, 이 실행 프로시저들을 분석 시점에 미리 하나의 합성 실행 프로시저로 결합합니다.
+
+[source,lean]
+----
+def analyzeSequence (exps : List Expr) : ExecProc :=
+  let sequentially (proc1 proc2 : ExecProc) : ExecProc :=
+    fun env => do
+      let _ ← proc1 env
+      proc2 env
+  let rec loop (firstProc : ExecProc) (restProcs : List ExecProc) : ExecProc :=
+    match restProcs with
+    | [] => firstProc
+    | next :: rest => loop (sequentially firstProc next) rest
+  match exps.map analyze with
+  | [] => fun _ => throw <| IO.userError "Empty sequence -- ANALYZE"
+  | first :: rest => loop first rest
+----
+
+프로시저 적용을 분석할 때는 연산자와 피연산자들을 미리 분석해 두고, 실행 시점에 연산자 실행 프로시저로 실제 프로시저를 얻고 각 피연산자 실행 프로시저로 인자 값들을 얻어 ``executeApplication``에 전달합니다. ``executeApplication``은 4.1.1절의 ``apply``에 해당하지만, 복합 프로시저의 본문이 이미 분석된 실행 프로시저이므로 추가 분석 없이 확장된 환경에 바로 호출하기만 하면 됩니다.
+
+[source,lean]
+----
+def executeApplication (proc : Val) (args : List Val) : IO Val :=
+  match proc with
+  | .primitive name =>
+      applyPrimitiveProcedure name args
+  | .analyzedClosure params bproc env => do
+      let newEnv ← extendEnvironment params args env
+      bproc newEnv
+  | other =>
+      throw <| IO.userError s!"Unknown procedure type -- EXECUTE-APPLICATION: {other}"
+
+def analyzeApplication (op : Expr) (args : List Expr) : ExecProc :=
+  let fproc := analyze op
+  let aprocs := args.map analyze
+  fun env => do
+    let proc ← fproc env
+    let argVals ← aprocs.mapM (fun aproc => aproc env)
+    executeApplication proc argVals
+----
+
+이 새 평가기는 4.1.2절, 4.1.3절, 4.1.4절에서 구축한 구문 표현, 환경 데이터 구조, 런타임 지원 함수를 그대로 사용합니다.
+
+[.exercise]
+===== 연습문제 4.22
+
+이 절의 구문 분석 분리 평가기가 특수 형식 ``let``을 지원하도록 확장하시오(연습문제 4.6 참고).
+
+[.exercise]
+===== 연습문제 4.23
+
+알리사 해커는 ``analyzeSequence``가 왜 저렇게 복잡해야 하는지 이해하지 못했습니다. 다른 모든 분석 함수는 4.1.1절의 대응 평가 함수를 곧바로 변환한 형태였기 때문입니다. 알리사는 ``analyzeSequence``가 다음과 같을 것이라고 예상했습니다.
+
+[source,lean]
+----
+def analyzeSequenceAlyssa (exps : List Expr) : ExecProc :=
+  let rec executeSequence (procs : List ExecProc) (env : Env) : IO Val :=
+    match procs with
+    | [] => throw <| IO.userError "Empty sequence -- ANALYZE"
+    | [last] => last env
+    | first :: rest => do
+        let _ ← first env
+        executeSequence rest env
+  let procs := exps.map analyze
+  match procs with
+  | [] => fun _ => throw <| IO.userError "Empty sequence -- ANALYZE"
+  | _  => fun env => executeSequence procs env
+----
+
+에바 루 에이터는 본문의 버전이 시퀀스 평가 작업의 더 많은 부분을 **분석 시점**에 미리 끝내 둔다고 설명합니다. 알리사의 실행 프로시저는 개별 실행 프로시저 호출을 미리 엮어 두는 대신, 실행할 때마다 리스트를 순회하며 프로시저를 호출합니다. 즉, 시퀀스 안의 개별 식들은 분석되었지만 시퀀스 구조 자체는 아직 분석되지 않은 셈입니다.
+
+두 버전의 ``analyzeSequence``를 비교하시오. 예를 들어 프로시저 본문에서 흔한 경우인 식이 딱 하나뿐인 시퀀스를 생각해 보시오. 알리사의 프로그램이 생성한 실행 프로시저는 실행 시 어떤 일을 합니까? 본문의 프로그램이 생성한 실행 프로시저는 어떻습니까? 식이 두 개인 시퀀스에서는 두 버전이 어떻게 다릅니까?
+
+[.exercise]
+===== 연습문제 4.24
+
+원래의 메타순환 평가기와 이 절의 구문 분석 분리 평가기의 실행 속도를 비교하는 실험을 설계하고 수행하시오(예: Lean 4의 ``IO.monoMsNow``로 시간 측정). 실험 결과를 바탕으로 다양한 프로시저에서 전체 실행 시간 중 구문 분석에 쓰이는 비율과 실제 실행에 쓰이는 비율을 추정하시오.

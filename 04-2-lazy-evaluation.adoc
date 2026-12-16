@@ -1,0 +1,486 @@
+[[sec-4-2]]
+=== 언어의 변형: 지연 평가
+
+이제 평가기를 Lean 4 프로그램으로 구현해 두었으므로, 평가기 코드를 조금만 수정하여 언어 설계의 다양한 대안을 손쉽게 실험해 볼 수 있습니다. 실제로 새로운 프로그래밍 언어는 기존 고급 언어 안에 새 언어를 임베딩(embedding)하는 평가기를 먼저 작성함으로써 발명되는 경우가 많습니다. 예를 들어 어떤 언어에 새로운 기능을 추가하는 제안을 동료들과 논의하고 싶을 때, 그 변경 사항을 반영한 평가기를 전달하면 상대방이 직접 실험해 보고 수정 의견을 보낼 수 있습니다. 고급 언어를 구현 기반으로 삼으면 평가기를 테스트하고 디버깅하기 쉬울 뿐만 아니라, 기반 언어의 기능을 손쉽게 빌려 올(snarf)footnote:[**스나프(snarf)**: "주로 큰 문서나 파일을 소유자의 허락 여부와 관계없이 사용하기 위해 통째로 가져오는 것."(Steele et al. 1983, Raymond 1993 참고)] 수도 있습니다. 마치 우리의 평가기가 기반 언어인 Lean 4의 원시 연산과 제어 구조를 그대로 활용한 것처럼 말입니다. 저수준 언어나 하드웨어로 완전한 구현을 만드는 수고는 훨씬 나중에(필요할 때만) 들여도 충분합니다. 이 절과 다음 절에서는 대상 언어에 강력한 표현력을 더해 주는 여러 변형을 탐구하겠습니다.
+
+[[sec-4-2-1]]
+==== 정규 순서와 적용 순서
+
+평가 모델을 처음 다루었던 1.1절에서, 우리는 Lean 4나 일반 Scheme이 **적용 순서(applicative-order)** 언어 — 즉 프로시저를 적용할 때 모든 인자를 먼저 평가하는 언어 — 임을 확인했습니다. 이와 대조적으로 **정규 순서(normal-order)** 언어는 프로시저 인자의 실제 값이 필요해질 때까지 평가를 미룹니다. 프로시저 인자의 평가를 가능한 가장 늦은 순간(예: 원시 연산이 그 값을 요구할 때)까지 지연하는 기법을 **지연 평가(lazy evaluation)**라고 부릅니다.footnote:['지연(lazy)'이라는 용어와 '정규 순서(normal-order)'라는 용어의 경계는 다소 모호합니다. 일반적으로 '지연'은 특정 평가기의 구현 메커니즘을 가리키고, '정규 순서'는 특정 평가 전략과 무관한 언어의 의미론을 가리킵니다. 그러나 엄격한 구분은 아니며 두 용어는 종종 혼용됩니다.] 다음 프로시저를 생각해 봅시다.
+
+[source,text]
+----
+(define (try a b)
+  (if (= a 0) 1 b))
+----
+
+적용 순서 언어에서 `(try 0 (/ 1 0))`을 평가하면 0으로 나누기 오류가 발생합니다. 하지만 지연 평가에서는 오류가 나지 않습니다. 인자 `(/ 1 0)`이 전혀 평가되지 않으므로 이 식은 `1`을 반환합니다.
+
+지연 평가를 활용하는 또 다른 예는 `unless` 프로시저의 정의입니다.
+
+[source,text]
+----
+(define (unless condition usual-value exceptional-value)
+  (if condition exceptional-value usual-value))
+----
+
+이 프로시저는 다음과 같은 식에서 사용할 수 있습니다.
+
+[source,text]
+----
+(unless (= b 0)
+        (/ a b)
+        (begin (display "exception: returning 0")
+               0))
+----
+
+적용 순서 언어에서는 `unless`가 호출되기 전에 정상 값과 예외 값이 모두 평가되어 버리므로 이 코드는 의도대로 작동하지 않습니다(1장의 연습문제 1.6과 비교해 보십시오). 지연 평가의 장점은 `unless` 같은 프로시저가 일부 인자의 평가가 오류를 일으키거나 종료하지 않더라도 유용한 계산을 수행할 수 있다는 점입니다.
+
+어떤 프로시저의 인자가 평가되기 전에 프로시저 본문에 진입하면, 그 프로시저는 해당 인자에 대해 **비엄격(non-strict)**하다고 말합니다. 반대로 프로시저 본문에 진입하기 전에 인자가 먼저 평가되면 해당 인자에 대해 **엄격(strict)**하다고 말합니다.footnote:['엄격(strict)' 대 '비엄격(non-strict)'이라는 용어는 '적용 순서' 대 '정규 순서'와 본질적으로 같은 뜻이지만, 언어 전체가 아니라 개별 프로시저와 인자에 대해 사용됩니다. 프로그래밍 언어 학회에서는 "정규 순서 언어 Hassle은 일부 엄격한 원시 연산을 가지며, 나머지 프로시저는 지연 평가로 인자를 받는다" 같은 표현을 흔히 들을 수 있습니다.] 순수 적용 순서 언어에서는 모든 프로시저가 모든 인자에 대해 엄격합니다. 순수 정규 순서 언어에서는 모든 복합 프로시저가 모든 인자에 대해 비엄격하며, 원시 프로시저는 엄격할 수도 비엄격할 수도 있습니다. 프로그래머가 직접 프로시저 매개변수마다 엄격성을 세밀하게 제어할 수 있는 언어도 있습니다(연습문제 4.31 참고).
+
+비엄격하게 만들었을 때 특히 빛을 발하는 프로시저의 대표적인 예가 `cons`(더 일반적으로는 데이터 구조의 생성자 대부분)입니다. 원소들의 실제 값을 아직 모르더라도 원소들을 결합해 데이터 구조를 만들고 그 구조에 대해 유용한 계산을 수행할 수 있습니다. 예를 들어 리스트의 개별 원소 값을 계산하지 않고도 리스트의 길이를 구하는 것은 완전히 합리적입니다. 4.2.3절에서는 이 아이디어를 활용하여 3장의 스트림을 비엄격한 `cons` 쌍으로 이루어진 리스트로 구현해 보겠습니다.
+
+[.exercise]
+===== 연습문제 4.25
+
+일반적인 적용 순서 언어에서 위와 같이 `unless`를 정의한 뒤, `factorial`을 `unless`로 다음과 같이 정의했다고 가정합시다.
+
+[source,text]
+----
+(define (factorial n)
+  (unless (= n 1)
+          (* n (factorial (- n 1)))
+          1))
+----
+
+`(factorial 5)`를 평가하려 하면 어떤 일이 일어납니까? 이 정의는 정규 순서 언어에서는 올바르게 작동할까요?
+
+[.exercise]
+===== 연습문제 4.26
+
+벤 비트디들과 알리사 해커가 `unless` 같은 기능을 구현하는 데 지연 평가가 얼마나 중요한지를 두고 논쟁하고 있습니다. 벤은 적용 순서 언어에서도 `unless`를 특수 형식으로 구현할 수 있다고 지적합니다. 이에 알리사는 그렇게 하면 `unless`가 그저 문법일 뿐 고차 프로시저와 함께 넘길 수 있는 일급 프로시저가 아니게 된다고 반박합니다. 양측의 논거를 구체적으로 채워 넣으시오. `unless`를 (``cond``나 ``let``처럼) 유도 식으로 구현하는 방법을 보이고, `unless`가 특수 형식이 아니라 프로시저로 존재하면 유용한 상황의 예를 제시하시오.
+
+[[sec-4-2-2]]
+==== 지연 평가 인터프리터
+
+이 절에서는 복합 프로시저가 모든 인자에 대해 비엄격하고 원시 프로시저는 여전히 엄격한 정규 순서 언어를 구현합니다. 4.1.1절의 평가기를 수정하여 대상 언어가 이렇게 동작하도록 만드는 일은 어렵지 않습니다. 필요한 변경은 거의 대부분 프로시저 적용 주변에 집중됩니다.
+
+핵심 아이디어는 프로시저를 적용할 때 어떤 인자를 즉시 평가하고 어떤 인자를 지연시킬지 인터프리터가 결정하는 것입니다. 지연되는 인자는 평가되지 않는 대신 **썽크(thunk)**라는 객체로 변환됩니다.footnote:[**썽크(thunk)**라는 단어는 Algol 60의 이름에 의한 호출(call-by-name) 구현을 논의하던 비공식 연구 모임에서 만들어졌습니다. 이들은 식에 대한 분석("생각하기, thinking about")의 대부분을 컴파일 시점에 끝낼 수 있으므로 실행 시점에는 식에 대해 이미 "생각이 끝난(thunk)" 상태가 된다고 농담처럼 불렀습니다(Ingerman et al. 1960).] 썽크는 나중에 인자의 값이 필요할 때 마치 적용 시점에 평가되었던 것처럼 값을 계산해 내는 데 필요한 모든 정보를 담아야 합니다. 따라서 썽크는 인자 식(``Expr``)과 프로시저 적용이 일어나는 시점의 환경(``Env``)을 함께 보관합니다.
+
+썽크 안에 담긴 식을 실제로 평가하는 과정을 **강제(forcing)**라고 부릅니다.footnote:[이는 3장에서 스트림을 표현하기 위해 도입한 지연 객체(Lean 4의 ``Thunk``)에 ``force``/``.get``을 적용하는 것과 유사합니다. 핵심적인 차이는 여기서는 지연과 강제를 평가기 내부에 직접 내장하여 언어 전체에서 균일하고 자동으로 작동하게 만든다는 점입니다.] 일반적으로 썽크는 그 값이 실제로 필요할 때만 강제됩니다. 즉, 값을 사용하는 원시 프로시저에 인자로 전달될 때, 조건식의 술어 값일 때, 그리고 프로시저로 적용되려는 연산자의 값일 때 강제됩니다. 이때 중요한 설계 선택 중 하나는 3.5.1절의 지연 객체처럼 썽크를 **메모이즈(memoize)**할지 여부입니다. 메모이제이션을 사용하면 썽크가 처음 강제될 때 계산된 값을 저장해 두고, 이후 다시 강제될 때는 계산을 반복하지 않고 저장된 값을 그대로 반환합니다. 많은 응용에서 훨씬 효율적이므로 우리 인터프리터도 메모이제이션을 사용하도록 구현하겠습니다. 다만 여기에는 미묘한 함정도 숨어 있습니다.footnote:[메모이제이션이 결합된 지연 평가를 **필요에 의한 호출(call-by-need)** 인자 전달이라고 부르며, 메모이제이션이 없는 **이름에 의한 호출(call-by-name)**과 구별합니다. 언어 설계자로서 우리는 평가기가 항상 메모이즈하도록 만들거나, 메모이즈하지 않도록 만들거나, 프로그래머가 선택하게 할 수 있습니다(연습문제 4.31). 3장에서 예상할 수 있듯이, 이 선택은 대입(assignment)이 개입되면 매우 미묘하고 혼란스러운 문제를 일으킵니다(연습문제 4.27, 4.29 참고). Clinger(1982)는 여기서 발생하는 여러 차원의 혼란을 명쾌하게 정리한 논문입니다.]
+
+===== 평가기 수정
+
+지연 평가기와 4.1절 평가기의 가장 큰 차이는 ``eval``과 ``apply``에서 프로시저 적용을 다루는 방식입니다.
+
+``eval``의 프로시저 적용(``.app``) 분기는 다음과 같이 바뀝니다.
+
+[source,lean]
+----
+    | .app op args => do
+        let proc ← actualValue op env
+        apply proc args env
+----
+
+4.1.1절의 ``eval``과 거의 같지만, 지연 평가에서는 피연산자들을 미리 평가한 값 리스트가 아니라 **평가되지 않은 식 리스트** ``args``를 그대로 ``apply``에 넘깁니다. 인자를 지연시켜 썽크를 만들 때 환경이 필요하므로 ``env``도 함께 전달합니다. 반면 연산자 ``op``는 여전히 실제 값으로 평가해야 합니다. ``apply``가 원시 프로시저인지 복합 프로시저인지 판별하여 디스패치하려면 실제 프로시저 객체가 필요하기 때문입니다.
+
+식의 실제 값이 필요할 때마다 단순한 ``eval`` 대신 ``actualValue``를 호출합니다. 그러면 식의 평가 결과가 썽크일 경우 자동으로 강제되어 실제 값을 얻게 됩니다.
+
+[source,lean]
+----
+  partial def actualValue (exp : Expr) (env : Env) : IO Val := do
+    let v ← eval exp env
+    forceIt v
+----
+
+새 버전의 ``apply``도 4.1.1절과 거의 같습니다. 차이는 ``eval``이 평가되지 않은 피연산자 식들을 넘겨준다는 점입니다. 엄격한 원시 프로시저를 적용할 때는 먼저 모든 인자를 실제 값으로 평가하고, 비엄격한 복합 프로시저를 적용할 때는 모든 인자를 썽크로 지연시킵니다.
+
+[source,lean]
+----
+  partial def apply (proc : Val) (args : List Expr) (env : Env) : IO Val :=
+    match proc with
+    | .primitive name => do
+        let argVals ← listOfArgValues args env    -- 변경됨: 엄격 평가
+        applyPrimitiveProcedure name argVals
+    | .closure params body procEnv => do
+        let delayed ← listOfDelayedArgs args env  -- 변경됨: 지연 평가
+        let newEnv ← extendEnvironment params delayed procEnv
+        evalSequence body newEnv
+    | other =>
+        throw <| IO.userError s!"Unknown procedure type -- APPLY: {other}"
+----
+
+인자들을 처리하는 두 함수는 4.1.1절의 ``listOfValues``와 구조가 같습니다. 다만 ``listOfArgValues``는 ``eval`` 대신 ``actualValue``를 사용하고, ``listOfDelayedArgs``는 평가하는 대신 ``delayIt``으로 각 인자를 썽크로 감쌉니다.
+
+[source,lean]
+----
+  partial def listOfArgValues (exps : List Expr) (env : Env) : IO (List Val) :=
+    match exps with
+    | [] => pure []
+    | first :: rest => do
+        let v ← actualValue first env
+        let vs ← listOfArgValues rest env
+        pure (v :: vs)
+
+  partial def listOfDelayedArgs (exps : List Expr) (env : Env) : IO (List Val) :=
+    match exps with
+    | [] => pure []
+    | first :: rest => do
+        let t ← delayIt first env
+        let ts ← listOfDelayedArgs rest env
+        pure (t :: ts)
+----
+
+평가기에서 수정해야 할 또 한 곳은 ``if`` 처리입니다. 술어 식의 참·거짓을 판별하기 전에 ``eval`` 대신 ``actualValue``를 사용해 술어의 실제 값을 얻어야 합니다.
+
+[source,lean]
+----
+  partial def evalIf (pred cons alt : Expr) (env : Env) : IO Val := do
+    let predVal ← actualValue pred env
+    if isTrue predVal then
+      eval cons env
+    else
+      eval alt env
+----
+
+마지막으로 4.1.4절의 ``driverLoop``에서도 ``eval`` 대신 ``actualValue``를 사용하도록 수정합니다. 그래야 지연된 값이 읽기-평가-출력 루프의 최상위까지 전파되더라도 화면에 출력하기 전에 강제됩니다. 프롬프트도 지연 평가기임을 알 수 있도록 바꿉니다.
+
+[source,lean]
+----
+def inputPrompt  : String := ";;; L-Eval input:"
+def outputPrompt : String := ";;; L-Eval value:"
+
+partial def driverLoop (globalEnv : Env) : IO Unit := do
+  IO.println s!"\n{inputPrompt}"
+  let stdin ← IO.getStdin
+  let line ← stdin.getLine
+  if line.trim.isEmpty then
+    pure ()
+  else
+    match parseExpr line with
+    | .error err =>
+        IO.println s!"Parse error: {err}"
+    | .ok exp =>
+        let output ← actualValue exp globalEnv
+        IO.println outputPrompt
+        userPrint output
+    driverLoop globalEnv
+----
+
+이제 변경을 마쳤으니 평가기를 실행해 테스트해 봅시다. 4.2.1절에서 논의한 `try` 식이 오류 없이 평가되는 것을 보면 인터프리터가 지연 평가를 제대로 수행하고 있음을 확인할 수 있습니다.
+
+[source,text]
+----
+;;; L-Eval input:
+(define (try a b)
+  (if (= a 0) 1 b))
+;;; L-Eval value:
+ok
+
+;;; L-Eval input:
+(try 0 (/ 1 0))
+;;; L-Eval value:
+1
+----
+
+===== 썽크의 표현
+
+평가기는 프로시저를 인자에 적용할 때 썽크를 만들고 나중에 이를 강제할 수 있어야 합니다. 썽크는 나중에 인자 값을 계산할 수 있도록 식과 환경을 하나로 묶어 보관합니다. 메모이제이션이 없는 가장 단순한 형태에서는 ``Val``에 ``| thunk (exp : Expr) (env : Env)`` 생성자를 추가하고 다음과 같이 구현할 수 있습니다. 썽크를 강제할 때는 식의 평가 결과 자체가 또 다른 썽크일 수도 있으므로 ``eval``이 아니라 ``actualValue``를 호출하여 썽크가 아닌 값에 도달할 때까지 연쇄적으로 강제합니다.
+
+[source,lean]
+----
+-- 메모이제이션이 없는 단순한 썽크 구현
+def delayItSimple (exp : Expr) (env : Env) : Val :=
+  .thunk exp env
+
+partial def forceItSimple (obj : Val) : IO Val :=
+  match obj with
+  | .thunk exp env => actualValue exp env
+  | other          => pure other
+----
+
+그러나 실제로 우리가 인터프리터에 원하는 것은 **메모이즈된 썽크**입니다. 썽크가 처음 강제되면 계산된 결과로 저장된 식을 대체하고, 상태를 '이미 평가된 썽크(``evaluatedThunk``)'로 바꾸어 두어 이후 강제될 때는 재계산 없이 저장된 값을 곧바로 반환하도록 합니다.footnote:[계산이 끝난 뒤 썽크에서 ``env`` 참조를 지워 버린다는 점에 주목하십시오. 이는 인터프리터가 반환하는 값에는 아무런 영향도 미치지 않지만, 더 이상 필요 없는 환경 구조가 가비지 컬렉션되어 메모리를 회수할 수 있게 해 줍니다(5.3절 참고).]
+
+Lean 4에서는 가변 셀 ``IO.Ref``를 사용해 썽크의 내부 상태(미평가 ``Val.thunk``에서 평가 완료 ``Val.evaluatedThunk``로의 전이)를 제자리에서 갱신함으로써 메모이제이션을 깔끔하게 구현할 수 있습니다.
+
+[source,lean]
+----
+-- Val에 메모이즈된 썽크를 표현하는 생성자 추가:
+--   | thunk (exp : Expr) (env : Env)
+--   | evaluatedThunk (val : Val)
+--   | thunkRef (cell : IO.Ref Val)
+
+def delayIt (exp : Expr) (env : Env) : IO Val := do
+  let cell ← IO.mkRef (.thunk exp env)
+  pure (.thunkRef cell)
+
+partial def forceIt (obj : Val) : IO Val :=
+  match obj with
+  | .thunkRef cell => do
+      let state ← cell.get
+      match state with
+      | .thunk exp env =>
+          let result ← actualValue exp env
+          -- 식과 불필요한 env 참조를 버리고 평가된 값으로 교체
+          cell.set (.evaluatedThunk result)
+          pure result
+      | .evaluatedThunk result =>
+          pure result
+      | other =>
+          pure other
+  | .thunk exp env =>
+      actualValue exp env
+  | .evaluatedThunk result =>
+      pure result
+  | other =>
+      pure other
+----
+
+``delayIt`` 인터페이스는 평가기의 나머지 부분에서 메모이제이션 유무와 관계없이 동일하게 작동합니다.
+
+[.exercise]
+===== 연습문제 4.27
+
+지연 평가기에 다음과 같은 정의를 입력했다고 가정합시다.
+
+[source,text]
+----
+(define count 0)
+(define (id x)
+  (set! count (+ count 1))
+  x)
+----
+
+이어지는 대화에서 빈칸 `<response>`에 들어갈 값을 적고 그 이유를 설명하시오.footnote:[이 연습문제는 지연 평가와 부수 효과(side effect)가 상호작용할 때 얼마나 혼란스러워질 수 있는지 보여 줍니다. 3장의 논의에서 충분히 예상할 수 있는 결과입니다.]
+
+[source,text]
+----
+(define w (id (id 10)))
+;;; L-Eval input:
+count
+;;; L-Eval value:
+<response>
+;;; L-Eval input:
+w
+;;; L-Eval value:
+<response>
+;;; L-Eval input:
+count
+;;; L-Eval value:
+<response>
+----
+
+[.exercise]
+===== 연습문제 4.28
+
+``eval``은 연산자를 ``apply``에 넘기기 전에 그 값을 강제하기 위해 ``eval`` 대신 ``actualValue``를 사용합니다. 이러한 강제가 반드시 필요한 상황을 보여 주는 예제를 제시하시오.
+
+[.exercise]
+===== 연습문제 4.29
+
+메모이제이션이 있을 때보다 메모이제이션이 없을 때 훨씬 느리게 실행되는 프로그램을 제시하시오. 또한 연습문제 4.27의 `id` 프로시저와 `count = 0` 상태에서 다음 대화를 실행했을 때, 평가기가 메모이제이션을 수행하는 경우와 수행하지 않는 경우 각각의 응답을 구하시오.
+
+[source,text]
+----
+(define (square x)
+  (* x x))
+;;; L-Eval input:
+(square (id 10))
+;;; L-Eval value:
+<response>
+;;; L-Eval input:
+count
+;;; L-Eval value:
+<response>
+----
+
+[.exercise]
+===== 연습문제 4.30
+
+C 프로그래머 출신인 사이 디 펙트(Cy D. Fect)는 지연 평가기가 시퀀스 안의 식들을 강제하지 않기 때문에 일부 부수 효과가 아예 일어나지 않을까 걱정하고 있습니다. 시퀀스에서 마지막 식을 제외한 앞선 식들의 값은 사용되지 않으므로(변수 대입이나 출력 같은 효과만을 위해 존재하므로), 이후 원시 프로시저의 인자 등으로 쓰여 강제될 기회가 없다는 것입니다. 따라서 사이는 시퀀스를 평가할 때 마지막 식을 제외한 모든 식을 강제해야 한다고 주장하며, 4.1.1절의 ``evalSequence``를 ``eval`` 대신 ``actualValue``를 쓰도록 수정하자고 제안합니다.
+
+[source,lean]
+----
+partial def evalSequenceCy (exps : List Expr) (env : Env) : IO Val :=
+  match exps with
+  | [] => throw <| IO.userError "Empty sequence -- EVAL-SEQUENCE"
+  | [last] => eval last env
+  | first :: rest => do
+      let _ ← actualValue first env
+      evalSequenceCy rest env
+----
+
+a. 벤 비트디들은 사이가 틀렸다고 생각합니다. 벤은 부수 효과가 있는 시퀀스의 중요한 예로 2장의 연습문제 2.23에 나온 `for-each` 프로시저를 보여 줍니다.
++
+[source,text]
+----
+(define (for-each proc items)
+  (if (null? items)
+      'done
+      (begin (proc (car items))
+             (for-each proc (cdr items)))))
+----
++
+벤은 본문의 평가기(원래의 ``evalSequence``)가 이를 올바르게 처리한다고 주장합니다.
++
+[source,text]
+----
+;;; L-Eval input:
+(for-each (lambda (x) (newline) (display x))
+          (list 57 321 88))
+57
+321
+88
+;;; L-Eval value:
+done
+----
++
+`for-each`의 동작에 대해 벤이 옳은 이유를 설명하시오.
+
+b. 사이는 `for-each` 예제에 대해서는 벤이 옳다는 데 동의하지만, 자신이 ``evalSequence`` 변경을 제안할 때 염두에 둔 프로그램은 그런 종류가 아니라고 말합니다. 사이는 지연 평가기에서 다음 두 프로시저를 정의합니다.
++
+[source,text]
+----
+(define (p1 x)
+  (set! x (cons x '(2)))
+  x)
+
+(define (p2 x)
+  (define (p e)
+    e
+    x)
+  (p (set! x (cons x '(2)))))
+----
++
+원래의 ``evalSequence``에서 `(p1 1)`과 `(p2 1)`의 값은 무엇입니까? 사이가 제안한 ``evalSequenceCy``에서는 값이 어떻게 바뀝니까?
+
+c. 사이는 또한 자신이 제안한 대로 ``evalSequence``를 바꾸더라도 a번의 `for-each` 예제 동작에는 영향을 미치지 않는다고 지적합니다. 그 이유를 설명하시오.
+
+d. 지연 평가기에서 시퀀스는 어떻게 다루는 것이 바람직하다고 생각합니까? 사이의 접근, 본문의 접근, 혹은 또 다른 접근 중 어느 쪽을 선호합니까?
+
+[.exercise]
+===== 연습문제 4.31
+
+이 절에서 취한 방식은 기존 언어와 호환되지 않는 변경을 가한다는 점에서 다소 아쉽습니다. 일반 적용 순서 프로그램이 기존처럼 그대로 작동하도록 **상위 호환 확장(upward-compatible extension)**으로 지연 평가를 구현하면 훨씬 좋을 것입니다. 이를 위해 프로시저 선언 문법을 확장하여 각 매개변수의 지연 여부와 메모이제이션 여부를 사용자가 직접 지정할 수 있게 만들 수 있습니다. 예를 들어 다음 정의는
+
+[source,text]
+----
+(define (f a (b lazy) c (d lazy-memo))
+  ...)
+----
+
+네 개의 인자를 받는 프로시저 `f`를 정의하며, 첫 번째와 세 번째 인자는 호출 시 즉시 평가되고, 두 번째 인자는 메모이제이션 없이 지연되며, 네 번째 인자는 지연되면서 메모이즈됩니다. Lean 4에서 매개변수 명세를 다음과 같은 대수적 데이터 타입으로 모델링하고, 평가기가 이에 따라 인자를 즉시 평가·지연·메모이즈하도록 수정하시오.
+
+[source,lean]
+----
+inductive ParamMode where
+  | strict
+  | lazy
+  | lazyMemo
+  deriving Repr, BEq
+
+structure ParamSpec where
+  name : String
+  mode : ParamMode
+  deriving Repr, BEq
+----
+
+[[sec-4-2-3]]
+==== 지연 리스트로서의 스트림
+
+3.5.1절에서 우리는 스트림을 지연된 리스트로 구현했습니다. 당시에는 `delay`와 `cons-stream`이라는 특수 형식을 도입하여 스트림의 꼬리(`cdr`)를 나중에 계산하겠다는 '약속(promise)'을 구성했습니다. 평가 프로세스를 더 세밀하게 제어해야 할 때마다 이렇게 특수 형식을 새로 추가할 수도 있지만, 이는 번거롭습니다. 무엇보다 특수 형식은 프로시저 같은 일급 객체(first-class object)가 아니므로 고차 프로시저와 함께 사용할 수 없습니다.footnote:[이는 바로 연습문제 4.26에서 `unless` 프로시저를 두고 논의했던 문제와 정확히 같습니다.] 게다가 리스트와 비슷하지만 동일하지는 않은 스트림이라는 새로운 데이터 타입을 만들어야 했고, 그 결과 일반 리스트 연산(`map`, `append` 등)을 스트림용으로 모두 다시 구현해야 했습니다.
+
+지연 평가를 도입하면 스트림과 리스트를 완전히 동일하게 만들 수 있으므로, 특수 형식도 필요 없고 리스트 연산과 스트림 연산을 따로 둘 필요도 없습니다. 필요한 것은 단지 `cons`가 비엄격하도록 만드는 일뿐입니다. 한 가지 방법은 지연 평가기를 확장해 비엄격 원시 프로시저를 지원하게 하고 `cons`를 그중 하나로 구현하는 것입니다. 하지만 더 쉬운 방법이 있습니다. 2.1.3절에서 보았듯이 `cons`를 굳이 원시 프로시저로 구현할 근본적인 이유는 없습니다. 대신 쌍(pair)을 복합 프로시저로 표현하면 됩니다.footnote:[이는 2장의 연습문제 2.4에서 다룬 프로시저 기반 쌍 표현입니다. 메시지 패싱 구현을 비롯한 다른 어떤 프로시저 표현을 써도 마찬가지입니다. 이 정의들은 지연 평가기의 드라이버 루프에 그대로 입력하여 설치할 수 있으며, 전역 환경에 원래 있던 원시 `cons`, `car`, `cdr`를 덮어쓰게 됩니다(연습문제 4.33, 4.34 참고).]
+
+[source,text]
+----
+(define (cons x y)
+  (lambda (m) (m x y)))
+
+(define (car z)
+  (z (lambda (p q) p)))
+
+(define (cdr z)
+  (z (lambda (p q) q)))
+----
+
+이 기본 연산들을 바탕으로 작성한 표준 리스트 연산들은 유한 리스트뿐만 아니라 무한 리스트(스트림)에서도 그대로 작동하며, 스트림 연산이 곧 리스트 연산이 됩니다. 몇 가지 예를 살펴봅시다.
+
+[source,text]
+----
+(define (list-ref items n)
+  (if (= n 0)
+      (car items)
+      (list-ref (cdr items) (- n 1))))
+
+(define (map proc items)
+  (if (null? items)
+      '()
+      (cons (proc (car items))
+            (map proc (cdr items)))))
+
+(define (scale-list items factor)
+  (map (lambda (x) (* x factor))
+       items))
+
+(define (add-lists list1 list2)
+  (cond ((null? list1) list2)
+        ((null? list2) list1)
+        (else (cons (+ (car list1) (car list2))
+                    (add-lists (cdr list1) (cdr list2))))))
+
+(define ones (cons 1 ones))
+
+(define integers (cons 1 (add-lists ones integers)))
+
+;;; L-Eval input:
+(list-ref integers 17)
+;;; L-Eval value:
+18
+----
+
+이 지연 리스트는 3장의 스트림보다 **훨씬 더 지연적**입니다. 리스트의 `cdr`뿐만 아니라 `car`까지 지연되기 때문입니다.footnote:[덕분에 단순한 시퀀스뿐만 아니라 더 일반적인 리스트 구조의 지연 버전도 만들 수 있습니다. Hughes(1990)는 '지연 트리(lazy tree)'의 여러 응용을 논의합니다.] 심지어 지연 쌍의 `car`나 `cdr`에 접근하더라도 리스트 원소의 값이 즉시 강제되지 않습니다. 그 값은 원시 프로시저의 인자로 쓰이거나 답으로 출력되는 등 실제로 필요해질 때 비로소 강제됩니다.
+
+지연 쌍은 3.5.4절의 스트림에서 나타났던 문제도 해결해 줍니다. 3.5.4절에서는 되먹임 루프가 있는 시스템을 스트림으로 모델링할 때 `cons-stream`이 제공하는 지연 외에 명시적인 `delay` 연산을 코드 곳곳에 흩뿌려야 했습니다. 그러나 지연 평가에서는 모든 프로시저 인자가 균일하게 지연됩니다. 예를 들어 리스트를 적분하고 미분방정식을 푸는 프로시저를 3.5.4절에서 원래 의도했던 형태 그대로 간결하게 작성할 수 있습니다.
+
+[source,text]
+----
+(define (integral integrand initial-value dt)
+  (define int
+    (cons initial-value
+          (add-lists (scale-list integrand dt)
+                     int)))
+  int)
+
+(define (solve f y0 dt)
+  (define y (integral dy y0 dt))
+  (define dy (map f y))
+  y)
+
+;;; L-Eval input:
+(list-ref (solve (lambda (x) x) 1 0.001) 1000)
+;;; L-Eval value:
+2.716924
+----
+
+[.exercise]
+===== 연습문제 4.32
+
+3장의 스트림과 이 절에서 설명한 '더 지연적인' 지연 리스트 사이의 차이를 보여 주는 예제를 몇 가지 제시하시오. 이 추가적인 지연성을 어떻게 활용할 수 있습니까?
+
+[.exercise]
+===== 연습문제 4.33
+
+벤 비트디들은 위에서 구현한 지연 리스트를 테스트하기 위해 다음 식을 평가했습니다.
+
+[source,text]
+----
+(car '(a b c))
+----
+
+놀랍게도 오류가 발생했습니다. 잠시 생각해 본 벤은 인용 식을 파싱하여 얻은 '리스트'가 새로 정의한 프로시저 기반 `cons`, `car`, `cdr`가 다루는 지연 리스트와 다른 표현이라는 사실을 깨달았습니다. 드라이버 루프에서 입력된 인용 리스트가 진정한 지연 리스트를 생성하도록 평가기의 인용 식(`.quote`) 처리를 수정하시오.
+
+[.exercise]
+===== 연습문제 4.34
+
+지연 쌍과 지연 리스트가 합리적인 형태로 출력되도록 평가기의 ``driverLoop``와 ``userPrint``를 수정하시오. (무한 리스트는 어떻게 처리해야 할까요? 예: 처음 몇 개 원소만 출력하고 `...`으로 생략하기.) 출력 함수가 지연 쌍을 일반 프로시저와 구별하여 인식할 수 있도록 지연 쌍의 표현 자체도 적절히 태그를 붙여 수정해야 할 수 있습니다.

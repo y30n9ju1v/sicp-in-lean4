@@ -1,0 +1,1191 @@
+[[sec-4-4]]
+=== 논리 프로그래밍
+
+1장에서 우리는 컴퓨터 과학이 명령적(imperative, "어떻게 하는가") 지식을 다루는 반면, 수학은 선언적(declarative, "무엇인가") 지식을 다룬다고 강조했습니다. 실제로 대부분의 프로그래밍 언어는 프로그래머가 특정 문제를 푸는 단계별 방법을 명시하는 형태로 지식을 표현하도록 요구합니다. 한편 고급 언어는 언어 구현 자체에 상당한 양의 방법론적 지식을 내장함으로써, 사용자가 지정된 계산이 세부적으로 어떻게 진행되는지 일일이 신경 쓰지 않도록 해 줍니다.
+
+대부분의 프로그래밍 언어는 수학적 함수의 값을 계산하는 일을 중심으로 조직되어 있습니다. 식 중심 언어들은 함수의 값을 기술하는 식이 곧 그 값을 계산하는 수단으로도 해석될 수 있다는 이중성을 활용합니다. 이 때문에 대부분의 언어는 입력과 출력이 명확히 구분된 **단방향 계산**(unidirectional computation)에 강하게 편향되어 있습니다. 하지만 이러한 편향을 깨는 급진적으로 다른 프로그래밍 패러다임도 존재합니다. 3.3.5절에서 살펴본 산술 제약 전파(constraint propagation) 시스템이 그 한 예입니다. 제약 시스템에서는 계산의 방향과 순서가 미리 고정되지 않으므로, 일반 산술 계산보다 시스템이 훨씬 더 많은 "어떻게" 지식을 제공해야 합니다. 그렇다고 해서 사용자가 명령적 지식을 제공할 책임에서 완전히 해방되는 것은 아닙니다. 수학적으로 동치인 제약 네트워크가 여러 개 존재할 수 있으며, 사용자는 원하는 계산을 수행하기에 적합한 네트워크를 선택해야 합니다.
+
+<<sec-4-3>>의 비결정적 프로그램 평가기 역시 프로그래밍을 단방향 함수 계산 알고리즘의 구축으로 보는 관점에서 한 걸음 벗어났습니다. 비결정적 언어에서는 식이 둘 이상의 값을 가질 수 있으며, 그 결과 계산은 단일 값 함수가 아니라 **관계**(relation)를 다루게 됩니다. __논리 프로그래밍__(logic programming)은 이러한 관계적 프로그래밍 관점에 __단일화__(unification)라는 강력한 기호 패턴 매칭 기법을 결합하여 이 아이디어를 한층 확장합니다.footnote:[논리 프로그래밍은 자동 정리 증명(automatic theorem proving) 연구의 오랜 역사에서 탄생했습니다. 초기 정리 증명 프로그램은 가능한 증명 공간을 전수 탐색했기 때문에 할 수 있는 일이 극히 제한적이었습니다. 결정적인 돌파구는 1960년대 초 로빈슨(Robinson, 1965)의 __단일화 알고리즘__(unification algorithm)과 __도출 원리__(resolution principle)의 발견이었습니다. 비슷한 시기에 휴잇(Hewitt, 1969)은 프로그래밍 언어의 제어 구조와 논리 조작 시스템을 결합하는 가능성을 열었고, 마르세유의 콜메로에(Colmerauer et al., 1973)는 자연어 처리를 위한 규칙 기반 언어 Prolog를 발명했습니다. 에든버러의 코왈스키(Kowalski, 1973; 1979)는 Prolog 프로그램의 실행이 혼 절(Horn clause) 선형 도출을 통한 정리 증명으로 해석될 수 있음을 밝혔습니다. 이 두 흐름이 합쳐져 논리 프로그래밍 운동으로 발전했습니다.]
+
+이 접근 방식은 제대로 작동할 때 매우 강력한 프로그래밍 수단이 됩니다. 그 힘의 원천은 단 하나의 "무엇인가" 사실만으로 서로 다른 "어떻게" 절차가 필요했을 여러 문제를 동시에 풀 수 있다는 점에 있습니다. 예로 두 리스트를 이어 붙여 하나의 리스트를 만드는 ``append`` 연산을 생각해 봅시다. Lean 4 같은 함수형 언어에서는 2.2.1절에서처럼 리스트 생성자 ``::``를 이용해 ``append``를 다음과 같이 정의합니다.
+
+[source,lean]
+----
+def append : List α → List α → List α
+  | [],      y => y
+  | u :: v,  y => u :: append v y
+----
+
+이 함수는 첫 번째 리스트가 빈 리스트인 경우와 비어 있지 않은 리스트(``u pass:[::] v``)인 경우를 다루는 다음 두 규칙을 절차적 코드로 번역한 것으로 볼 수 있습니다.
+
+* 임의의 리스트 ``y``에 대해, 빈 리스트 ``[]``와 ``y``를 ``append``하면 ``y``가 된다.
+* 임의의 ``u``, ``v``, ``y``, ``z``에 대해, ``v``와 ``y``를 ``append``하여 ``z``가 된다면, ``u pass:[::] v``와 ``y``를 ``append``하면 ``u pass:[::] z``가 된다.footnote:[규칙과 함수의 대응을 보려면 함수에서 비어 있지 않은 첫 번째 인자를 ``u pass:[::] v``로 두고, 규칙의 ``z``가 재귀 호출 ``append v y``의 결과에 해당함을 확인하면 됩니다.]
+
+함수 ``append``를 이용하면 다음과 같은 질문에 답할 수 있습니다.
+
+____
+``[a, b]``와 ``[c, d]``를 ``append``한 결과를 구하라.
+____
+
+하지만 위 두 규칙 자체는 절차적 함수 ``append``로는 답할 수 없는 다음과 같은 질문들에도 답하기에 충분합니다.
+
+____
+``[a, b]``와 ``append``하여 ``[a, b, c, d]``를 만드는 리스트 ``y``를 구하라.
+
+``append``하여 ``[a, b, c, d]``를 만드는 **모든** 쌍 ``x``와 ``y``를 구하라.
+____
+
+논리 프로그래밍 언어에서 프로그래머는 위 두 규칙을 선언하는 것만으로 ``append`` "프로시저"를 작성합니다. 그러면 인터프리터가 자동으로 "어떻게" 지식을 제공하여, 이 한 쌍의 규칙만으로 ``append``에 관한 세 가지 유형의 질문 모두에 답할 수 있게 합니다.footnote:[그렇다고 해서 사용자가 계산 방법에 관한 고민에서 완전히 벗어나는 것은 아닙니다. ``append`` 관계를 표현하는 수학적으로 동치인 규칙 집합은 여러 가지가 있지만, 그중 일부만이 어느 방향으로든 효과적으로 계산될 수 있습니다. 또한 때로는 "무엇인가" 정보만으로는 "어떻게" 계산할지에 대한 단서를 전혀 주지 못하기도 합니다. 예를 들어 latexmath:[y^2 = x]를 만족하는 latexmath:[y]를 구하는 문제를 생각해 보십시오.]
+
+현대 논리 프로그래밍 언어(우리가 여기서 구현할 언어를 포함하여)는 범용적인 "어떻게" 기법이 뜻하지 않은 무한 루프나 원치 않는 동작으로 빠질 수 있다는 상당한 한계도 지니고 있습니다. 논리 프로그래밍은 컴퓨터 과학에서 여전히 활발히 연구되는 분야입니다.
+
+이 장의 앞부분에서는 인터프리터를 구현하는 기술을 탐구하고 기존 언어를 해석하는 데 필수적인 요소들을 살펴보았습니다. 이제 이 아이디어를 논리 프로그래밍 언어의 인터프리터에 적용해 보겠습니다. 데이터베이스에서 __질의__(query)를 작성해 정보를 검색하는 데 매우 유용하므로, 이 언어를 **질의 언어**(query language)라 부르겠습니다. 질의 언어는 일반 함수형 언어와 매우 다르지만, 우리가 이 책 내내 사용해 온 동일한 틀로 설명할 수 있습니다. 즉 **기본 요소**, 단순한 요소를 결합해 복잡한 요소를 만드는 **결합 수단**, 그리고 복잡한 요소를 하나의 개념적 단위로 다루는 **추상화 수단**입니다. 논리 프로그래밍 인터프리터는 일반 언어의 인터프리터보다 훨씬 복잡하지만, 4.1절 인터프리터의 핵심 요소들을 그대로 품고 있습니다. 식을 종류별로 분류하는 "eval" 역할(``qeval``)과 언어의 추상화 메커니즘(여기서는 프로시저 대신 **규칙**)을 구현하는 "apply" 역할(``applyRule``)이 있으며, 기호와 값의 대응을 관리하는 **프레임**(frame) 자료 구조가 중심적인 역할을 맡습니다. 또한 3장에서 도입한 지연 **스트림**(stream)을 폭넓게 활용합니다.
+
+[[sec-4-4-1]]
+==== 연역적 정보 검색
+
+논리 프로그래밍은 데이터베이스에서 정보를 검색하는 인터페이스를 제공하는 데 탁월합니다. 이 절에서 구현할 질의 언어는 바로 그러한 용도로 설계되었습니다.
+
+질의 시스템이 무엇을 할 수 있는지 보여 주기 위해, 보스턴 근교의 첨단 기술 기업 마이크로샤프트(Microshaft)의 인사 기록 데이터베이스를 관리하는 예제를 사용하겠습니다. 이 언어는 인사 정보에 대한 패턴 기반 접근을 제공하며, 일반 규칙을 활용해 논리적 연역(logical deduction)을 수행할 수 있습니다.
+
+===== 예제 데이터베이스
+
+마이크로샤프트 인사 데이터베이스에는 회사 구성원에 관한 __단언__(assertion)들이 저장되어 있습니다. 먼저 회사의 컴퓨터 마법사(wizard)인 벤 비트디들(Ben Bitdiddle)의 정보입니다. 아래에서는 질의 언어의 항(``Term``)을 간결하게 표현하는 Lean 4 도우미 표기를 사용합니다(내부 ``Term`` 자료 구조는 <<sec-4-4-4-7>>에서 자세히 정의합니다).
+
+[source,lean]
+----
+-- 단언(assertion)은 기호·숫자·리스트가 중첩된 항(Term)입니다.
+-- (address (Bitdiddle Ben) (Slumerville (Ridge Road) 10))
+-- (job (Bitdiddle Ben) (computer wizard))
+-- (salary (Bitdiddle Ben) 60000)
+
+def benAssertions : List Term := [
+  fact "address" [list ["Bitdiddle", "Ben"],
+                  list [sym "Slumerville", list ["Ridge", "Road"], num 10]],
+  fact "job"     [list ["Bitdiddle", "Ben"], list ["computer", "wizard"]],
+  fact "salary"  [list ["Bitdiddle", "Ben"], num 60000]
+]
+----
+
+각 단언은 원소 자체가 다시 리스트가 될 수 있는 리스트(여기서는 세 원소로 이루어진 리스트)입니다.
+
+벤은 컴퓨터 부서를 총괄하며 프로그래머 두 명과 기술자 한 명을 감독합니다.
+
+[source,lean]
+----
+def computerStaffAssertions : List Term := [
+  -- Alyssa P. Hacker
+  fact "address"    [list ["Hacker", "Alyssa", "P"],
+                     list [sym "Cambridge", list ["Mass", "Ave"], num 78]],
+  fact "job"        [list ["Hacker", "Alyssa", "P"], list ["computer", "programmer"]],
+  fact "salary"     [list ["Hacker", "Alyssa", "P"], num 40000],
+  fact "supervisor" [list ["Hacker", "Alyssa", "P"], list ["Bitdiddle", "Ben"]],
+  -- Cy D. Fect
+  fact "address"    [list ["Fect", "Cy", "D"],
+                     list [sym "Cambridge", list ["Ames", "Street"], num 3]],
+  fact "job"        [list ["Fect", "Cy", "D"], list ["computer", "programmer"]],
+  fact "salary"     [list ["Fect", "Cy", "D"], num 35000],
+  fact "supervisor" [list ["Fect", "Cy", "D"], list ["Bitdiddle", "Ben"]],
+  -- Lem E. Tweakit
+  fact "address"    [list ["Tweakit", "Lem", "E"],
+                     list [sym "Boston", list ["Bay", "State", "Road"], num 22]],
+  fact "job"        [list ["Tweakit", "Lem", "E"], list ["computer", "technician"]],
+  fact "salary"     [list ["Tweakit", "Lem", "E"], num 25000],
+  fact "supervisor" [list ["Tweakit", "Lem", "E"], list ["Bitdiddle", "Ben"]]
+]
+----
+
+알리사의 감독을 받는 프로그래머 수습생도 한 명 있습니다.
+
+[source,lean]
+----
+def traineeAssertions : List Term := [
+  fact "address"    [list ["Reasoner", "Louis"],
+                     list [sym "Slumerville", list ["Pine", "Tree", "Road"], num 80]],
+  fact "job"        [list ["Reasoner", "Louis"], list ["computer", "programmer", "trainee"]],
+  fact "salary"     [list ["Reasoner", "Louis"], num 30000],
+  fact "supervisor" [list ["Reasoner", "Louis"], list ["Hacker", "Alyssa", "P"]]
+]
+----
+
+이들은 모두 직무 설명의 첫 단어가 ``computer``이므로 컴퓨터 부서 소속입니다. 벤의 상사는 회사의 최고 경영자(big wheel)인 올리버 워벅스(Oliver Warbucks)입니다.
+
+[source,lean]
+----
+def executiveAssertions : List Term := [
+  fact "supervisor" [list ["Bitdiddle", "Ben"], list ["Warbucks", "Oliver"]],
+  fact "address"    [list ["Warbucks", "Oliver"],
+                     list [sym "Swellesley", list ["Top", "Heap", "Road"]]],
+  fact "job"        [list ["Warbucks", "Oliver"], list ["administration", "big", "wheel"]],
+  fact "salary"     [list ["Warbucks", "Oliver"], num 150000]
+]
+----
+
+회계 부서에는 수석 회계사와 그의 조수가 있으며, 최고 경영자의 비서도 한 명 있습니다.
+
+[source,lean]
+----
+def accountingAndAdminAssertions : List Term := [
+  -- Eben Scrooge
+  fact "address"    [list ["Scrooge", "Eben"],
+                     list [sym "Weston", list ["Shady", "Lane"], num 10]],
+  fact "job"        [list ["Scrooge", "Eben"], list ["accounting", "chief", "accountant"]],
+  fact "salary"     [list ["Scrooge", "Eben"], num 75000],
+  fact "supervisor" [list ["Scrooge", "Eben"], list ["Warbucks", "Oliver"]],
+  -- Robert Cratchet
+  fact "address"    [list ["Cratchet", "Robert"],
+                     list [sym "Allston", list ["N", "Harvard", "Street"], num 16]],
+  fact "job"        [list ["Cratchet", "Robert"], list ["accounting", "scrivener"]],
+  fact "salary"     [list ["Cratchet", "Robert"], num 18000],
+  fact "supervisor" [list ["Cratchet", "Robert"], list ["Scrooge", "Eben"]],
+  -- DeWitt Aull
+  fact "address"    [list ["Aull", "DeWitt"],
+                     list [sym "Slumerville", list ["Onion", "Square"], num 5]],
+  fact "job"        [list ["Aull", "DeWitt"], list ["administration", "secretary"]],
+  fact "salary"     [list ["Aull", "DeWitt"], num 25000],
+  fact "supervisor" [list ["Aull", "DeWitt"], list ["Warbucks", "Oliver"]]
+]
+----
+
+데이터베이스에는 어떤 직무를 맡은 사람이 다른 어떤 직무를 대신 수행할 수 있는지에 관한 단언도 들어 있습니다.
+
+[source,lean]
+----
+def canDoJobAssertions : List Term := [
+  fact "can-do-job" [list ["computer", "wizard"],     list ["computer", "programmer"]],
+  fact "can-do-job" [list ["computer", "wizard"],     list ["computer", "technician"]],
+  fact "can-do-job" [list ["computer", "programmer"], list ["computer", "programmer", "trainee"]],
+  fact "can-do-job" [list ["administration", "secretary"],
+                     list ["administration", "big", "wheel"]]
+]
+----
+
+===== 단순 질의
+
+질의 언어에서는 시스템 프롬프트에 질의를 입력하여 데이터베이스에서 정보를 검색합니다. 예를 들어 모든 컴퓨터 프로그래머를 찾으려면 다음과 같이 질의합니다.
+
+[source,lean]
+----
+-- ;;; 질의 입력:
+-- .simple (fact "job" [qvar "x", list ["computer", "programmer"]])
+-- ;;; 질의 결과:
+-- (job (Hacker Alyssa P) (computer programmer))
+-- (job (Fect Cy D) (computer programmer))
+----
+
+입력 질의는 데이터베이스에서 특정 __패턴__(pattern)에 일치하는 항목을 찾고자 함을 명세합니다. 위 패턴은 첫째 원소가 리터럴 기호 ``job``이고, 둘째 원소는 무엇이든 될 수 있으며, 셋째 원소가 리터럴 리스트 ``(computer programmer)``인 세 원소 리스트를 지정합니다. 둘째 자리의 "무엇이든"은 __패턴 변수__(pattern variable) ``qvar "x"``(텍스트 표기 ``?x``)로 나타냅니다.
+
+하나의 패턴에 변수가 여러 개 들어갈 수도 있습니다. 예를 들어 ``fact "address" [qvar "x", qvar "y"]``는 모든 직원의 주소를 나열합니다. 변수가 하나도 없는 패턴은 단순히 그 패턴이 데이터베이스에 존재하는지 여부를 확인합니다.
+
+같은 패턴 변수가 한 질의에 두 번 이상 나타나면, 각 자리에 **동일한 값**이 와야 함을 뜻합니다. 변수가 이름을 갖는 이유가 바로 여기에 있습니다. 예를 들어 ``fact "supervisor" [qvar "x", qvar "x"]``는 자기 자신을 감독하는 모든 사람을 찾습니다(예제 데이터베이스에는 해당 항목이 없습니다).
+
+질의 ``fact "job" [qvar "x", list [sym "computer", qvar "type"]]``는 셋째 원소가 ``computer``로 시작하는 **두 원소 리스트**인 모든 직무 항목과 일치합니다.
+
+[source,lean]
+----
+-- (job (Bitdiddle Ben) (computer wizard))
+-- (job (Hacker Alyssa P) (computer programmer))
+-- (job (Fect Cy D) (computer programmer))
+-- (job (Tweakit Lem E) (computer technician))
+----
+
+이 패턴은 ``(job (Reasoner Louis) (computer programmer trainee))``와는 일치하지 **않습니다**. 셋째 원소가 세 원소 리스트이기 때문입니다. 만약 ``computer``로 시작하는 임의 길이의 리스트와 일치시키고 싶다면, 점 표기법(dotted-tail)에 해당하는 쌍 생성자 ``Term.pair (sym "computer") (qvar "type")``를 사용합니다.
+
+[source,lean]
+----
+-- 패턴: (job ?x (computer . ?type))
+.simple (fact "job" [qvar "x", .pair (sym "computer") (qvar "type")])
+----
+
+``Term.pair (sym "computer") (qvar "type")``는 ``(computer programmer trainee)``에 대해서는 ``?type = (programmer trainee)``로, ``(computer programmer)``에 대해서는 ``?type = (programmer)``로, ``(computer)``에 대해서는 ``?type = ()``로 일치합니다.
+
+단순 질의의 처리는 다음과 같이 요약됩니다.
+
+* 시스템은 질의 패턴을 __만족__(satisfy)하는 모든 변수 배정을 찾습니다. 즉, 패턴 변수들을 그 값으로 __인스턴스화__(instantiate)했을 때 결과가 데이터베이스에 존재하는 모든 값의 집합을 찾습니다.
+* 시스템은 질의 패턴을 만족하는 각 변수 배정으로 인스턴스화한 결과를 모두 나열하여 응답합니다.
+
+[[ex-4-55]]
+===== 연습문제 4.55
+
+데이터베이스에서 다음 정보를 검색하는 단순 질의를 작성하십시오.
+
+a. 벤 비트디들의 감독을 받는 모든 사람
+b. 회계(``accounting``) 부서에 속한 모든 사람의 이름과 직무
+c. 슬러머빌(``Slumerville``)에 사는 모든 사람의 이름과 주소
+
+===== 복합 질의
+
+단순 질의는 질의 언어의 기본 연산입니다. 더 복잡한 질의를 구성하기 위해 질의 언어는 수리 논리의 결합자와 대응되는 결합 수단 ``andQ``(``and``), ``orQ``(``or``), ``notQ``(``not``)를 제공합니다.
+
+모든 컴퓨터 프로그래머의 주소를 찾으려면 ``andQ``를 다음과 같이 사용합니다.
+
+[source,lean]
+----
+def programmersAddresses : Query :=
+  .andQ [
+    .simple (fact "job"     [qvar "person", list ["computer", "programmer"]]),
+    .simple (fact "address" [qvar "person", qvar "where"])
+  ]
+
+-- ;;; 질의 결과:
+-- (and (job (Hacker Alyssa P) (computer programmer))
+--      (address (Hacker Alyssa P) (Cambridge (Mass Ave) 78)))
+-- (and (job (Fect Cy D) (computer programmer))
+--      (address (Fect Cy D) (Cambridge (Ames Street) 3)))
+----
+
+일반적으로 ``.andQ [q₁, q₂, ..., qₙ]``은 ``q₁, ..., qₙ``을 **동시에** 만족하는 패턴 변수들의 모든 값 배정에 의해 만족됩니다.
+
+``orQ``를 사용하면 여러 조건 중 적어도 하나를 만족하는 항목을 찾을 수 있습니다. 예를 들어 벤 비트디들 또는 알리사 해커의 감독을 받는 모든 직원은 다음과 같이 질의합니다.
+
+[source,lean]
+----
+def benOrAlyssaReports : Query :=
+  .orQ [
+    .simple (fact "supervisor" [qvar "x", list ["Bitdiddle", "Ben"]]),
+    .simple (fact "supervisor" [qvar "x", list ["Hacker", "Alyssa", "P"]])
+  ]
+----
+
+``notQ``는 부정을 표현합니다. 예를 들어 벤의 감독을 받지만 컴퓨터 프로그래머는 아닌 사람을 찾으려면 다음과 같이 작성합니다.
+
+[source,lean]
+----
+def benNonProgrammers : Query :=
+  .andQ [
+    .simple (fact "supervisor" [qvar "x", list ["Bitdiddle", "Ben"]]),
+    .notQ (.simple (fact "job" [qvar "x", list ["computer", "programmer"]]))
+  ]
+----
+
+일반적으로 ``.notQ q``는 ``q``를 만족하지 않는 모든 변수 배정에 의해 만족됩니다.footnote:[실제로는 이 설명이 단순한 경우에만 성립합니다. ``not``의 실제 동작은 더 미묘하며, <<sec-4-4-2>>와 <<sec-4-4-3>>에서 그 특이점을 자세히 살펴봅니다.]
+
+마지막 결합 형식은 원서의 ``lisp-value``에 해당하는 ``Query.check``입니다. 이는 호스트 언어(Lean 4)의 술어 함수를 인스턴스화된 인자들에 적용하여 필터링합니다. 예를 들어 연봉이 30,000달러를 넘는 모든 사람을 찾으려면 다음과 같이 작성합니다.footnote:[``check``(``lisp-value``)는 질의 언어 자체에서 제공하지 않는 연산(예: 수치 비교)에만 사용해야 합니다. 동등성 검사는 질의 언어의 패턴 매칭이 직접 수행하며, 부등성 검사는 아래의 ``same`` 규칙과 ``notQ``로 표현할 수 있습니다.]
+
+[source,lean]
+----
+def highEarners : Query :=
+  .andQ [
+    .simple (fact "salary" [qvar "person", qvar "amount"]),
+    .check ">" [qvar "amount", .num 30000]
+  ]
+----
+
+[[ex-4-56]]
+===== 연습문제 4.56
+
+다음 정보를 검색하는 복합 질의를 작성하십시오.
+
+a. 벤 비트디들의 감독을 받는 모든 사람의 이름과 주소
+b. 벤 비트디들보다 연봉이 적은 모든 사람과 그들의 연봉, 그리고 벤 비트디들의 연봉
+c. 컴퓨터 부서에 속하지 않은 상사의 감독을 받는 모든 사람과 그 상사의 이름 및 직무
+
+===== 규칙
+
+기본 질의와 복합 질의에 더해, 질의 언어는 질의를 추상화하는 수단으로 **규칙**(rule)을 제공합니다. 다음 규칙은 두 사람이 같은 마을(``?town``)에 살고 서로 다른 사람일 때 서로 가까이 산다(``lives-near``)고 정의합니다.
+
+[source,lean]
+----
+def sameRule : Rule :=
+  { conclusion := fact "same" [qvar "x", qvar "x"],
+    body       := .alwaysTrue }
+
+def livesNearRule : Rule :=
+  { conclusion := fact "lives-near" [qvar "person-1", qvar "person-2"],
+    body := .andQ [
+      .simple (fact "address" [qvar "person-1", .pair (qvar "town") (qvar "rest-1")]),
+      .simple (fact "address" [qvar "person-2", .pair (qvar "town") (qvar "rest-2")]),
+      .notQ (.simple (fact "same" [qvar "person-1", qvar "person-2"]))
+    ] }
+----
+
+마지막 ``notQ`` 절은 모든 사람이 자기 자신과 가까이 산다고 추론되는 것을 막아 줍니다.footnote:[두 대상을 **같게** 만들기 위해 ``same``이 필요한 것은 아닙니다. 같은 패턴 변수(예: ``?town``)를 두 자리에 쓰면 됩니다. ``same``은 두 대상이 **다르도록** 강제하고 싶을 때 ``notQ``와 함께 사용합니다.]
+
+다음 규칙은 어떤 사람이 다른 감독자를 감독할 때 그 사람을 조직의 "실세(``wheel``)"로 선언합니다.
+
+[source,lean]
+----
+def wheelRule : Rule :=
+  { conclusion := fact "wheel" [qvar "person"],
+    body := .andQ [
+      .simple (fact "supervisor" [qvar "middle-manager", qvar "person"]),
+      .simple (fact "supervisor" [qvar "x", qvar "middle-manager"])
+    ] }
+----
+
+규칙의 일반 형식은 ``{ conclusion := <패턴>, body := <질의> }``입니다. 본문이 없는 규칙(예: ``sameRule``)은 본문이 ``Query.alwaysTrue``인 것으로 해석하여 변수의 어떤 값에 대해서도 결론이 성립합니다. 규칙은 본문을 만족하는 모든 변수 배정으로 결론을 인스턴스화하여 얻어지는 거대한(심지어 무한한) 암묵적 단언 집합을 나타낸다고 볼 수 있습니다. 예를 들어 질의 ``.simple (fact "lives-near" [qvar "x", list ["Bitdiddle", "Ben"]])``은 다음 결과를 산출합니다.
+
+[source,lean]
+----
+-- (lives-near (Reasoner Louis) (Bitdiddle Ben))
+-- (lives-near (Aull DeWitt) (Bitdiddle Ben))
+----
+
+복합 프로시저와 마찬가지로 규칙은 다른 규칙의 일부로 쓰일 수도 있고 **재귀적으로** 정의될 수도 있습니다. 예를 들어 다음 ``outranked-by`` 규칙은 상사가 직속 감독자이거나, 직속 감독자가 재귀적으로 그 상사보다 하급자일 때 직원이 그 상사보다 하급자임을 나타냅니다.
+
+[source,lean]
+----
+def outrankedByRule : Rule :=
+  { conclusion := fact "outranked-by" [qvar "staff-person", qvar "boss"],
+    body := .orQ [
+      .simple (fact "supervisor" [qvar "staff-person", qvar "boss"]),
+      .andQ [
+        .simple (fact "supervisor" [qvar "staff-person", qvar "middle-manager"]),
+        .simple (fact "outranked-by" [qvar "middle-manager", qvar "boss"])
+      ]
+    ] }
+----
+
+[[ex-4-57]]
+===== 연습문제 4.57
+
+사람 1과 사람 2가 서로 다른 사람이고, 사람 1이 사람 2와 같은 직무를 맡고 있거나 사람 1의 직무를 하는 사람이 사람 2의 직무도 할 수 있을 때 "사람 1이 사람 2를 대체할 수 있다(``can-replace``)"는 규칙을 정의하십시오. 이 규칙을 사용하여 다음을 찾는 질의를 작성하십시오.
+
+a. 사이 펙트(Cy D. Fect)를 대체할 수 있는 모든 사람
+b. 자기보다 연봉이 높은 사람을 대체할 수 있는 모든 사람과 두 사람의 연봉
+
+[[ex-4-58]]
+===== 연습문제 4.58
+
+어떤 부서에서 일하지만 같은 부서에서 일하는 상사가 없는 사람을 그 부서의 "거물(``big-shot``)"이라 정의하는 규칙을 작성하십시오.
+
+[[ex-4-59]]
+===== 연습문제 4.59
+
+회의를 자꾸 빼먹던 벤 비트디들이 마이크로샤프트 데이터베이스에 주간 회의 일정을 추가했습니다.
+
+[source,lean]
+----
+def meetingAssertions : List Term := [
+  fact "meeting" [sym "accounting",     list ["Monday", "9am"]],
+  fact "meeting" [sym "administration", list ["Monday", "10am"]],
+  fact "meeting" [sym "computer",       list ["Wednesday", "3pm"]],
+  fact "meeting" [sym "administration", list ["Friday", "1pm"]],
+  fact "meeting" [sym "whole-company",  list ["Wednesday", "4pm"]]
+]
+----
+
+a. 금요일 아침에 벤이 그날 열리는 모든 회의를 찾으려면 어떤 질의를 써야 합니까?
+b. 알리사는 이름으로 자신의 회의 일정을 조회할 수 있도록 ``whole-company`` 회의와 본인 소속 부서의 회의를 모두 찾아 주는 ``meeting-time`` 규칙을 만들고자 합니다. 규칙 본문을 완성하십시오.
+c. 수요일 아침에 출근한 알리사가 그날 참석해야 할 회의를 찾으려면 어떤 질의를 입력해야 합니까?
+
+[[ex-4-60]]
+===== 연습문제 4.60
+
+알리사가 ``lives-near`` 규칙으로 서로 가까이 사는 모든 쌍을 찾기 위해 ``.simple (fact "lives-near" [qvar "person-1", qvar "person-2"])``를 질의하면, 각 쌍이 ``(Hacker Alyssa P), (Fect Cy D)``와 ``(Fect Cy D), (Hacker Alyssa P)``처럼 두 번씩 출력됩니다. 이런 현상이 일어나는 이유를 설명하고, 각 쌍이 한 번씩만 나오도록 하는 방법이 있는지 논하십시오.
+
+===== 프로그램으로서의 논리
+
+규칙은 일종의 논리적 함의(implication)로 볼 수 있습니다. 즉, 변수 배정이 본문을 만족하면 결론도 만족합니다. 따라서 질의 언어는 규칙에 기반한 __논리적 연역__을 수행할 수 있습니다. <<sec-4-4>> 서두의 ``append`` 연산을 관계 ``(append-to-form x y z)``("``x``와 ``y``를 이어 붙이면 ``z``가 된다")로 표현하는 두 규칙은 다음과 같습니다.
+
+[source,lean]
+----
+def appendRuleBase : Rule :=
+  { conclusion := fact "append-to-form" [.nil, qvar "y", qvar "y"],
+    body       := .alwaysTrue }
+
+def appendRuleStep : Rule :=
+  { conclusion := fact "append-to-form"
+      [.pair (qvar "u") (qvar "v"), qvar "y", .pair (qvar "u") (qvar "z")],
+    body := .simple (fact "append-to-form" [qvar "v", qvar "y", qvar "z"]) }
+----
+
+이 두 규칙만으로 두 리스트를 이어 붙이는 순방향 계산은 물론, 역방향 계산과 모든 분할 쌍 탐색까지 모두 수행할 수 있습니다.
+
+[source,lean]
+----
+-- 1) 순방향 계산: (append-to-form (a b) (c d) ?z)
+-- 결과: (append-to-form (a b) (c d) (a b c d))
+
+-- 2) 역방향 계산: (append-to-form (a b) ?y (a b c d))
+-- 결과: (append-to-form (a b) (c d) (a b c d))
+
+-- 3) 모든 분할 쌍 찾기: (append-to-form ?x ?y (a b c d))
+-- 결과:
+-- (append-to-form () (a b c d) (a b c d))
+-- (append-to-form (a) (b c d) (a b c d))
+-- (append-to-form (a b) (c d) (a b c d))
+-- (append-to-form (a b c) (d) (a b c d))
+-- (append-to-form (a b c d) () (a b c d))
+----
+
+질의 시스템이 마치 상당한 지능을 발휘하는 것처럼 보일 수 있지만, 다음 절에서 보듯 사실은 규칙을 풀어내는 명확한 알고리즘을 따르고 있을 뿐입니다. 안타깝게도 ``append``에서는 인상적으로 작동하는 이 범용 기법이 더 복잡한 경우에는 한계를 드러내기도 합니다(<<sec-4-4-3>> 참조).
+
+[[ex-4-61]]
+===== 연습문제 4.61
+
+다음 두 규칙은 리스트에서 인접한 원소를 찾는 ``next-to`` 관계를 구현합니다.
+
+[source,lean]
+----
+def nextToRules : List Rule := [
+  { conclusion := Term.list [qvar "x", sym "next-to", qvar "y", sym "in",
+                    .pair (qvar "x") (.pair (qvar "y") (qvar "u"))],
+    body       := .alwaysTrue },
+  { conclusion := Term.list [qvar "x", sym "next-to", qvar "y", sym "in",
+                    .pair (qvar "v") (qvar "z")],
+    body       := .simple (Term.list [qvar "x", sym "next-to", qvar "y", sym "in", qvar "z"]) }
+]
+----
+
+질의 ``(?x next-to ?y in (1 (2 3) 4))``와 ``(?x next-to 1 in (2 1 3 1))``의 결과를 구하십시오.
+
+[[ex-4-62]]
+===== 연습문제 4.62
+
+비어 있지 않은 리스트의 마지막 원소만 담은 리스트를 반환하는 ``last-pair`` 연산(연습문제 2.17)을 규칙으로 정의하십시오. ``(last-pair (3) ?x)``, ``(last-pair (1 2 3) ?x)``, ``(last-pair (2 ?x) (3))``에서 규칙을 시험해 보고, ``(last-pair ?x (3))``에서도 올바르게 동작하는지 확인하십시오.
+
+[[ex-4-63]]
+===== 연습문제 4.63
+
+창세기 4장의 족보를 담은 다음 데이터베이스가 주어졌습니다.
+
+[source,lean]
+----
+def genesisAssertions : List Term := [
+  fact "son"  [sym "Adam",       sym "Cain"],
+  fact "son"  [sym "Cain",       sym "Enoch"],
+  fact "son"  [sym "Enoch",      sym "Irad"],
+  fact "son"  [sym "Irad",       sym "Mehujael"],
+  fact "son"  [sym "Mehujael",   sym "Methushael"],
+  fact "son"  [sym "Methushael", sym "Lamech"],
+  fact "wife" [sym "Lamech",     sym "Ada"],
+  fact "son"  [sym "Ada",        sym "Jabal"],
+  fact "son"  [sym "Ada",        sym "Jubal"]
+]
+----
+
+"latexmath:[S]가 latexmath:[F]의 아들이고 latexmath:[F]가 latexmath:[G]의 아들이면 latexmath:[S]는 latexmath:[G]의 손자(``grandson``)이다"와 "latexmath:[W]가 latexmath:[M]의 아내이고 latexmath:[S]가 latexmath:[W]의 아들이면 latexmath:[S]는 latexmath:[M]의 아들이다"라는 규칙을 작성하여 카인(Cain)의 손자, 라멕(Lamech)의 아들들, 므드사엘(Methushael)의 손자들을 구하는 질의를 시험해 보십시오.
+
+[[sec-4-4-2]]
+==== 질의 시스템의 동작 원리
+
+<<sec-4-4-4>>에서는 질의 인터프리터의 완전한 Lean 4 구현을 제시합니다. 그에 앞서 이 절에서는 저수준 구현 세부 사항에서 벗어나 시스템의 전체 구조를 개괄합니다.
+
+질의 평가기는 데이터베이스의 사실과 규칙에 질의를 맞추기 위해 어떤 형태로든 탐색을 수행해야 합니다. 한 가지 방법은 <<sec-4-3>>의 ``amb`` 평가기를 이용해 비결정적 프로그램으로 구현하는 것입니다(<<ex-4-78>> 참조). 또 다른 방법은 **스트림**으로 탐색을 관리하는 것입니다. 우리의 구현은 이 두 번째 접근을 따릅니다.
+
+질의 시스템은 __패턴 매칭__(pattern matching)과 __단일화__(unification)라는 두 핵심 연산을 중심으로 구성됩니다.
+
+===== 패턴 매칭
+
+__패턴 매처__(pattern matcher)는 어떤 데이터(datum)가 지정된 패턴에 맞는지 검사하는 프로그램입니다. 예를 들어 데이터 ``((a b) c (a b))``는 패턴 ``(?x c ?x)``와 ``?x = (a b)``로 일치하며, 패턴 ``((?x ?y) c (?x ?y))``와는 ``?x = a, ?y = b``로 일치합니다. 그러나 패턴 ``(?x a ?y)``와는 둘째 원소가 기호 ``a``가 아니므로 일치하지 않습니다.
+
+질의 시스템의 패턴 매처는 패턴, 데이터, 그리고 여러 패턴 변수의 기존 바인딩을 담은 **프레임**(frame) 세 가지를 입력으로 받습니다. 데이터가 프레임의 기존 바인딩과 모순되지 않으면서 패턴에 일치하는지 확인하여, 성공하면 새로 결정된 바인딩을 추가한 확장 프레임을 반환하고, 실패하면 실패(``none``)를 반환합니다.
+
+규칙이 관여하지 않는 단순 질의는 패턴 매처만으로 처리할 수 있습니다. 빈 프레임에서 시작해 데이터베이스의 모든 단언을 순회하며 패턴에 일치하는 확장 프레임들을 모은 뒤, 각 프레임으로 질의 패턴을 인스턴스화하면 됩니다.
+
+===== 프레임의 스트림
+
+패턴 검사는 **프레임의 스트림**(stream of frames)을 통해 조직됩니다. 하나의 프레임이 주어지면 매처는 데이터베이스 항목들을 하나씩 검사하여 일치에 성공한 확장 프레임들만 모아 스트림으로 만듭니다.footnote:[전체 데이터베이스에 매번 완전한 매칭을 수행하는 비용을 줄이기 위해, 데이터베이스를 구축할 때 미리 첫 기호 등으로 분류해 두는 __인덱싱__(indexing) 기법을 사용합니다. <<sec-4-4-4-5>>에서 간단한 인덱싱을 구현합니다.]
+
+우리 시스템에서 하나의 질의는 **입력 프레임 스트림**을 받아 스트림의 모든 프레임에 대해 위 매칭 연산을 수행하고, 그 결과로 얻어진 확장 프레임 스트림들을 모두 합쳐 하나의 큰 **출력 프레임 스트림**을 만들어 냅니다(<<fig-4-4>>).
+
+[[fig-4-4]]
+.그림 4.4: 질의는 입력 프레임 스트림을 받아 확장된 출력 프레임 스트림을 생성한다.
+[literal]
+----
+                    데이터베이스 (단언과 규칙)
+                              │
+                              ▼
+                  ┌───────────────────────┐
+  입력 프레임     │                       │   출력 프레임
+  스트림 ────────▶│     질의 (Query)      │────────▶ 스트림
+                  │                       │
+                  └───────────────────────┘
+----
+
+단순 질의에 답하려면 빈 프레임 하나만 들어 있는 단일 원소 스트림을 입력으로 넣어 질의를 평가합니다. 출력으로 나온 프레임 스트림의 각 프레임으로 원래 질의 패턴의 변수를 인스턴스화하면 최종 출력 스트림이 됩니다.
+
+===== 복합 질의
+
+프레임 스트림 모델의 진정한 우아함은 복합 질의를 다룰 때 드러납니다. 예를 들어 두 질의의 ``and`` 결합을 생각해 봅시다.
+
+[source,lean]
+----
+.andQ [
+  .simple (fact "can-do-job" [qvar "x", list ["computer", "programmer", "trainee"]]),
+  .simple (fact "job"        [qvar "person", qvar "x"])
+]
+----
+
+먼저 첫 번째 질의를 평가해 ``?x``가 바인딩된 프레임 스트림을 얻습니다. 그다음 이 스트림을 두 번째 질의의 입력으로 넘겨 ``?x``의 바인딩과 일관되면서 ``(job ?person ?x)``를 만족하는 확장 프레임들을 구합니다. 즉, ``and``는 <<fig-4-5>>처럼 두 구성 질의를 **직렬**(series)로 연결한 것입니다.
+
+[[fig-4-5]]
+.그림 4.5: 두 질의의 ``and`` 결합은 프레임 스트림을 직렬로 통과시켜 처리한다.
+[literal]
+----
+                     데이터베이스          데이터베이스
+                          │                    │
+                          ▼                    ▼
+                  ┌──────────────┐     ┌──────────────┐
+  입력 프레임 ───▶│    질의 1    │────▶│    질의 2    │───▶ 출력 프레임
+  스트림          └──────────────┘     └──────────────┘     스트림
+----
+
+반면 ``or`` 결합은 <<fig-4-6>>처럼 두 구성 질의를 **병렬**(parallel)로 적용한 뒤 두 출력 스트림을 병합(interleave)합니다.
+
+[[fig-4-6]]
+.그림 4.6: 두 질의의 ``or`` 결합은 프레임 스트림을 병렬로 처리하고 결과를 병합한다.
+[literal]
+----
+                          데이터베이스
+                           ┌────┴────┐
+                           ▼         ▼
+                   ┌──────────┐      │
+              ┌───▶│  질의 1  │──────┼────┐
+  입력 프레임 │    └──────────┘      │    ▼
+  스트림 ─────┤                      │ ┌──────┐   출력 프레임
+              │    ┌──────────┐      ▼ │ 병합 │──▶ 스트림
+              └───▶│  질의 2  │───────▶└──────┘
+                   └──────────┘
+----
+
+``not``은 입력 프레임 스트림에서 해당 질의를 만족시킬 수 있는 프레임을 **제거**하는 필터로 동작합니다. 각 입력 프레임에 대해 부정 대상 질의를 평가해 확장 프레임이 하나라도 나오면 그 프레임을 버리고, 확장이 전혀 없을 때만 입력 프레임을 그대로 통과시킵니다. ``check``(``lisp-value``) 역시 각 프레임으로 인자를 인스턴스화한 뒤 Lean 4 술어를 실행해 참인 프레임만 통과시키는 필터입니다.
+
+===== 단일화
+
+규칙을 처리하려면 규칙의 결론이 주어진 질의 패턴과 일치하는지 판별해야 합니다. 규칙 결론은 단언과 달리 **변수를 포함**할 수 있으므로, 양쪽 모두에 변수가 허용되는 패턴 매칭의 일반화인 **단일화**(unification)가 필요합니다.
+
+단일화기(unifier)는 상수와 변수가 섞인 두 패턴과 현재 프레임을 받아, 변수들에 적절한 값을 배정해 두 패턴을 같게 만들 수 있는지 판단합니다. 예를 들어 ``(?x a ?y)``와 ``(?y ?z a)``를 단일화하면 ``?x = ?y = ?z = a``가 됩니다. 반면 ``(?x ?y a)``와 ``(?x b ?y)``는 ``?y``가 동시에 ``b``이자 ``a``일 수 없으므로 실패합니다.
+
+단일화는 질의 시스템에서 기술적으로 가장 까다로운 부분입니다. ``(?x ?x)``와 ``((a ?y c) (a b ?z))``를 단일화하는 과정은 다음과 같은 연립방정식을 푸는 것과 같습니다.
+
+[source,text]
+----
+?x = (a ?y c)
+?x = (a b ?z)
+⇒ (a ?y c) = (a b ?z)
+⇒ a = a, ?y = b, c = ?z
+⇒ ?x = (a b c)
+----
+
+단순 패턴 매칭에서는 성공 시 모든 패턴 변수가 상수 값에 바인딩되지만, 단일화에서는 변수가 **아직 바인딩되지 않은 채 남거나 다른 변수를 포함한 패턴에 바인딩**될 수 있습니다. 예를 들어 ``(?x a)``와 ``((b ?y) ?z)``를 단일화하면 ``?x = (b ?y)``, ``?z = a``가 프레임에 기록되고 ``?y``는 자유 변수로 남습니다. 이후 다른 매칭에서 ``?y``의 값이 결정되면 ``?x``는 자연스럽게 그 값을 참조하게 됩니다.
+
+===== 규칙 적용과 평가기 구조
+
+주어진 프레임에서 질의 패턴에 규칙을 적용하는 과정은 두 단계로 이루어집니다.
+
+1. 질의 패턴과 규칙의 결론을 현재 프레임에서 단일화하여 확장 프레임을 얻습니다.
+2. 이 확장 프레임에서 규칙의 본문 질의를 평가합니다.
+
+이는 4.1절 평가기의 프로시저 적용(매개변수를 인자에 바인딩해 환경을 확장하고, 확장된 환경에서 본문 식을 평가하는 것)과 구조적으로 정확히 대응합니다. 프로시저 정의가 함수형 언어의 추상화 수단인 것처럼, 규칙 정의는 질의 언어의 추상화 수단입니다.
+
+이제 단순 질의는 입력 스트림의 각 프레임에 대해 **(1) 패턴 매칭으로 데이터베이스 단언을 찾은 스트림**과 **(2) 단일화로 규칙을 적용해 얻은 스트림**을 합쳐서 평가합니다. 전체 시스템을 조율하는 ``qeval``은 질의의 종류(``andQ``, ``orQ``, ``notQ``, ``check``, ``alwaysTrue``, ``simple``)에 따라 적절한 처리 함수로 분기합니다. 드라이버 루프는 ``assert!`` 명령으로 새 단언이나 규칙을 데이터베이스에 추가하거나, 질의를 받아 빈 프레임 단일 스트림과 함께 ``qeval``에 넘긴 뒤 결과 스트림을 인스턴스화해 출력합니다.footnote:[프레임의 리스트가 아니라 **스트림**을 사용하는 이유는 재귀 규칙의 적용이 질의를 만족하는 값을 무한히 많이 생성할 수 있기 때문입니다. 스트림의 지연 평가 덕분에 답이 유한하든 무한하든 생성되는 대로 하나씩 출력할 수 있습니다.]
+
+[[sec-4-4-3]]
+==== 논리 프로그래밍은 수리 논리인가?
+
+질의 언어의 ``and``, ``or``, ``not``과 규칙 적용(전건 긍정, _modus ponens_)은 언뜻 수리 논리와 완전히 같아 보입니다. 그러나 질의 언어에는 논리적 진술을 절차적으로 해석하는 **제어 구조**(control structure)가 내재되어 있으므로 수리 논리와 완전히 동일시할 수는 없습니다.
+
+때로는 이 제어 구조를 유리하게 활용할 수 있습니다. 프로그래머의 상사를 찾는 다음 두 질의는 논리적으로 동치입니다.
+
+[source,lean]
+----
+-- 형태 1: 프로그래머를 먼저 찾고 상사를 조회
+.andQ [
+  .simple (fact "job"        [qvar "x", list ["computer", "programmer"]]),
+  .simple (fact "supervisor" [qvar "x", qvar "y"])
+]
+
+-- 형태 2: 모든 감독 관계를 먼저 찾고 프로그래머인지 검사
+.andQ [
+  .simple (fact "supervisor" [qvar "x", qvar "y"]),
+  .simple (fact "job"        [qvar "x", list ["computer", "programmer"]])
+]
+----
+
+회사에 프로그래머보다 감독 관계가 훨씬 많다면 형태 1이 훨씬 빠릅니다. 첫 번째 절이 생성한 중간 프레임마다 데이터베이스를 검색해야 하기 때문입니다.
+
+===== 무한 루프
+
+논리 프로그램의 절차적 해석 때문에 쉽게 무한 루프에 빠질 수 있습니다. 예를 들어 결혼 관계의 대칭성을 표현하기 위해 다음과 같은 단언과 규칙을 넣었다고 합시다.
+
+[source,lean]
+----
+-- 단언: (married Minnie Mickey)
+-- 규칙: (rule (married ?x ?y) (married ?y ?x))
+----
+
+이제 ``(married Mickey ?who)``를 질의하면 시스템은 규칙을 적용해 ``(married ?who Mickey)``를 평가하고, 단언에서 ``Minnie``를 찾은 뒤 다시 같은 규칙을 적용해 원래 질의 ``(married Mickey ?who)``로 되돌아가는 무한 루프에 빠집니다.footnote:[이는 논리 자체의 문제가 아니라 깊이 우선 탐색을 사용하는 인터프리터의 절차적 해석에서 비롯된 문제입니다. 너비 우선 증명 열거나 루프 탐지기(<<ex-4-67>>)로 일부 해결할 수 있지만, 임의의 규칙 집합에 대해 무한 경로를 완벽히 방지하는 일반 알고리즘은 존재하지 않습니다.]
+
+===== `not`의 문제점
+
+질의 시스템의 ``not``에는 두 가지 중대한 특이점이 있습니다. 첫째, ``not``은 이미 바인딩된 변수에 대한 필터로 구현되어 있으므로 **절의 순서에 민감**합니다. 다음 두 질의는 다른 결과를 냅니다.
+
+[source,lean]
+----
+-- 질의 A: 벤의 부하 중 프로그래머가 아닌 사람 (올바름)
+.andQ [
+  .simple (fact "supervisor" [qvar "x", qvar "y"]),
+  .notQ (.simple (fact "job" [qvar "x", list ["computer", "programmer"]]))
+]
+
+-- 질의 B: 빈 프레임에서 not을 먼저 평가 → 빈 스트림 반환!
+.andQ [
+  .notQ (.simple (fact "job" [qvar "x", list ["computer", "programmer"]])),
+  .simple (fact "supervisor" [qvar "x", qvar "y"])
+]
+----
+
+질의 B에서는 ``?x``가 바인딩되지 않은 빈 프레임에서 ``(job ?x (computer programmer))``가 만족되는지 검사합니다. 데이터베이스에 프로그래머가 존재하므로 ``notQ``는 빈 프레임을 걸러내 버리고, 결국 전체 질의는 아무 결과도 돌려주지 못합니다. 비슷한 문제가 바인딩되지 않은 변수를 받는 ``check``(``lisp-value``)에서도 발생합니다(<<ex-4-77>> 참조).
+
+둘째, 훨씬 더 근본적인 차이로, 수리 논리에서 "not latexmath:[P]"는 "latexmath:[P]가 거짓이다"를 뜻하지만 질의 시스템에서는 **"latexmath:[P]를 데이터베이스의 지식으로부터 연역할 수 없다"**를 뜻합니다. 즉, 관련 정보가 모두 데이터베이스에 들어 있다고 간주하는 __닫힌 세계 가정__(closed world assumption)을 따릅니다. 따라서 인사 데이터베이스만 가지고도 "벤 비트디들은 야구 팬이 아니다"나 "2 + 2는 4가 아니다" 같은 명제를 참으로 연역해 버립니다.
+
+[[ex-4-64]]
+===== 연습문제 4.64
+
+루이스 리즈너가 ``outranked-by`` 규칙을 실수로 지운 뒤 다시 입력하면서 ``andQ`` 안의 두 절 순서를 다음과 같이 바꾸어 버렸습니다.
+
+[source,lean]
+----
+def outrankedByBad : Rule :=
+  { conclusion := fact "outranked-by" [qvar "staff-person", qvar "boss"],
+    body := .orQ [
+      .simple (fact "supervisor" [qvar "staff-person", qvar "boss"]),
+      .andQ [
+        .simple (fact "outranked-by" [qvar "middle-manager", qvar "boss"]),
+        .simple (fact "supervisor" [qvar "staff-person", qvar "middle-manager"])
+      ]
+    ] }
+----
+
+직후 드위트 올(DeWitt Aull)이 ``(outranked-by (Bitdiddle Ben) ?who)``를 질의하자 시스템이 답을 하나 출력한 뒤 무한 루프에 빠졌습니다. 그 이유를 설명하십시오.
+
+[[ex-4-65]]
+===== 연습문제 4.65
+
+사이 펙트가 ``(wheel ?who)``를 질의하자 놀랍게도 다음과 같은 결과가 출력되었습니다.
+
+[source,text]
+----
+(wheel (Warbucks Oliver))
+(wheel (Bitdiddle Ben))
+(wheel (Warbucks Oliver))
+(wheel (Warbucks Oliver))
+(wheel (Warbucks Oliver))
+----
+
+올리버 워벅스가 네 번이나 출력된 이유를 설명하십시오.
+
+[[ex-4-66]]
+===== 연습문제 4.66
+
+벤은 질의 결과에서 특정 변수의 값을 추출해 합계(``sum``), 평균(``average``), 최댓값(``maximum``) 등을 계산하는 집계 기능을 만들려 했습니다. 하지만 <<ex-4-65>>의 ``wheel`` 질의 결과를 보자마자 "아, 내 단순 집계 방식은 안 되겠구나!"라고 탄식했습니다. 벤이 무엇을 깨달았는지 설명하고, 이 문제를 해결할 방법을 제시하십시오.
+
+[[ex-4-67]]
+===== 연습문제 4.67
+
+본문과 <<ex-4-64>>에서 본 것과 같은 단순 무한 루프를 피하기 위해 질의 시스템에 루프 탐지기(loop detector)를 설치하는 방법을 고안하십시오. 현재 연역 사슬의 이력에 어떤 정보(패턴과 프레임)를 저장하고 어떻게 검사해야 하는지 설명하십시오.
+
+[[ex-4-68]]
+===== 연습문제 4.68
+
+``append-to-form`` 규칙을 활용하여 리스트를 뒤집는 ``reverse`` 관계(연습문제 2.18)의 규칙을 정의하십시오. 작성한 규칙이 ``(reverse (1 2 3) ?x)``와 ``(reverse ?x (1 2 3))`` 둘 다에 답할 수 있는지 확인하십시오.
+
+[[ex-4-69]]
+===== 연습문제 4.69
+
+<<ex-4-63>>의 족보 데이터베이스와 규칙을 바탕으로, 손자 관계에 ``great``를 덧붙이는 규칙을 고안하십시오(예: ``((great grandson) Adam Irad)``). 리스트가 ``grandson``으로 끝나는지 판별하는 규칙을 먼저 작성한 뒤, 이를 이용해 ``((great . ?rel) ?x ?y)``를 연역하는 규칙을 표현하고 ``((great grandson) ?g ?ggs)``와 ``(?relationship Adam Irad)``에서 시험해 보십시오.
+
+[[sec-4-4-4]]
+==== 질의 시스템 구현
+
+<<sec-4-4-2>>에서 설명한 질의 시스템의 완전한 Lean 4 구현을 단계별로 구축하겠습니다. 여기서는 Lean 4의 대수적 데이터 타입(``inductive Term``, ``inductive Query``, ``structure Rule``)과 지연 스트림(``LStream``)을 사용하여 타입 안전하고 명료한 논리 프로그래밍 인터프리터를 완성합니다.
+
+[[sec-4-4-4-7]]
+===== 질의 구문과 데이터 표현
+
+먼저 질의 언어의 항(``Term``), 질의(``Query``), 규칙(``Rule``)을 대수적 데이터 타입으로 정의합니다. 원서의 Scheme 구현에서는 ``?x``를 ``(? x)``로 변환하는 문자열 조작이 필요했지만, Lean 4에서는 ``Term.var (name : String) (id : Nat)`` 생성자를 두어 상수 기호(``Term.sym``)와 패턴 변수(``Term.var``)를 타입 수준에서 깔끔하게 구분합니다. ``id`` 필드는 규칙 적용 시 변수 이름을 유일하게 재명명(renaming)할 때 사용합니다(초기 입력 변수의 ``id``는 ``0``).
+
+[source,lean]
+----
+structure VarKey where
+  name : String
+  id   : Nat := 0
+  deriving BEq, Hashable, Repr
+
+inductive Term where
+  | sym  (s : String)
+  | num  (n : Int)
+  | var  (v : VarKey)
+  | pair (head tail : Term)
+  | nil
+  deriving BEq, Repr
+
+inductive Query where
+  | simple     (pat : Term)
+  | andQ       (conjuncts : List Query)
+  | orQ        (disjuncts : List Query)
+  | notQ       (inner : Query)
+  | check      (predName : String) (args : List Term)
+  | alwaysTrue
+  deriving Repr
+
+structure Rule where
+  conclusion : Term
+  body       : Query := .alwaysTrue
+  deriving Repr
+
+-- 편리한 생성자 도우미
+def sym  (s : String) : Term := .sym s
+def num  (n : Int)    : Term := .num n
+def qvar (s : String) : Term := .var { name := s, id := 0 }
+
+def Term.ofList : List Term → Term
+  | []      => .nil
+  | t :: ts => .pair t (Term.ofList ts)
+
+def fact (tag : String) (args : List Term) : Term :=
+  Term.ofList (.sym tag :: args)
+
+def formatVar (v : VarKey) : String :=
+  if v.id == 0 then s!"?{v.name}" else s!"?{v.name}-{v.id}"
+----
+
+규칙 적용 시마다 유일한 식별자를 발급하는 카운터와 새 변수 생성 함수는 다음과 같습니다.
+
+[source,lean]
+----
+def makeNewVariable (v : VarKey) (ruleAppId : Nat) : VarKey :=
+  { name := v.name, id := ruleAppId }
+----
+
+[[sec-4-4-4-8]]
+===== 프레임과 바인딩
+
+프레임(``Frame``)은 패턴 변수 ``VarKey``와 그에 대응하는 항 ``Term``의 바인딩 리스트로 표현합니다.
+
+[source,lean]
+----
+abbrev Binding := VarKey × Term
+abbrev Frame   := List Binding
+
+def emptyFrame : Frame := []
+
+def bindingInFrame (v : VarKey) (frame : Frame) : Option Term :=
+  match frame.find? (fun b => b.1 == v) with
+  | some (_, val) => some val
+  | none          => none
+
+def extend (v : VarKey) (val : Term) (frame : Frame) : Frame :=
+  (v, val) :: frame
+----
+
+[[sec-4-4-4-6]]
+===== 스트림 연산
+
+3.5절에서 도입한 지연 스트림 ``LStream``을 바탕으로, 질의 시스템에 필요한 지연 결합 연산 ``streamAppendDelayed``, ``interleaveDelayed``, ``streamFlatmap``, ``flattenStream``, ``singletonStream``을 정의합니다. 두 번째 인자를 ``Thunk (LStream α)``로 지연 평가하는 것은 특정 재귀 규칙에서 무한 루프가 조기에 발생하는 것을 늦추기 위함입니다(<<ex-4-71>> 참조).
+
+[source,lean]
+----
+inductive LStream (α : Type) where
+  | empty
+  | cons (head : α) (tail : Thunk (LStream α))
+
+def singletonStream (x : α) : LStream α :=
+  .cons x (Thunk.mk fun _ => .empty)
+
+partial def streamMap (f : α → β) : LStream α → LStream β
+  | .empty    => .empty
+  | .cons h t => .cons (f h) (Thunk.mk fun _ => streamMap f t.get)
+
+partial def streamAppendDelayed (s1 : LStream α) (delayedS2 : Thunk (LStream α)) : LStream α :=
+  match s1 with
+  | .empty    => delayedS2.get
+  | .cons h t => .cons h (Thunk.mk fun _ => streamAppendDelayed t.get delayedS2)
+
+partial def interleaveDelayed (s1 : LStream α) (delayedS2 : Thunk (LStream α)) : LStream α :=
+  match s1 with
+  | .empty    => delayedS2.get
+  | .cons h t =>
+    .cons h (Thunk.mk fun _ =>
+      interleaveDelayed delayedS2.get (Thunk.mk fun _ => t.get))
+
+partial def flattenStream (ss : LStream (LStream α)) : LStream α :=
+  match ss with
+  | .empty    => .empty
+  | .cons h t =>
+    interleaveDelayed h (Thunk.mk fun _ => flattenStream t.get)
+
+def streamFlatmap (proc : α → LStream β) (s : LStream α) : LStream β :=
+  flattenStream (streamMap proc s)
+----
+
+[[sec-4-4-4-3]]
+===== 패턴 매칭으로 단언 찾기
+
+기본 패턴 매처 ``patternMatch``는 실패 시 ``none``, 성공 시 확장된 ``some frame'``을 반환합니다. 패턴과 데이터가 같으면 현재 프레임을 그대로 반환하고, 패턴이 변수이면 ``extendIfConsistent``로 기존 바인딩과 일관되게 프레임을 확장하며, 둘 다 쌍(``Term.pair``)이면 ``head``를 먼저 매칭해 얻은 프레임에서 ``tail``을 이어서 매칭합니다.
+
+[source,lean]
+----
+mutual
+  partial def patternMatch (pat dat : Term) (frame : Frame) : Option Frame :=
+    if pat == dat then
+      some frame
+    else
+      match pat, dat with
+      | .var v, _ => extendIfConsistent v dat frame
+      | .pair pH pT, .pair dH dT =>
+        match patternMatch pH dH frame with
+        | none        => none
+        | some frame' => patternMatch pT dT frame'
+      | _, _ => none
+
+  partial def extendIfConsistent (v : VarKey) (dat : Term) (frame : Frame) : Option Frame :=
+    match bindingInFrame v frame with
+    | some existing => patternMatch existing dat frame
+    | none          => some (extend v dat frame)
+end
+----
+
+``extendIfConsistent``에서 변수 ``v``가 이미 바인딩되어 있다면, 저장된 값 ``existing``과 새 데이터 ``dat``를 현재 프레임에서 다시 매칭합니다. 단일화 과정에서 저장된 ``existing``에 다른 패턴 변수가 들어 있을 수도 있으므로, 이 재귀 매칭을 통해 그 내부 변수의 바인딩까지 자동으로 검사·확장됩니다. 또한 ``Term.pair`` 구조 덕분에 점 표기(``Term.pair (sym "computer") (qvar "type")``)로 표현된 패턴은 별도의 특별 처리 없이도 ``tail`` 위치의 변수가 리스트의 나머지 부분과 자연스럽게 매칭됩니다.
+
+[[sec-4-4-4-4]]
+===== 규칙과 단일화
+
+단일화 함수 ``unifyMatch``는 ``patternMatch``와 거의 같지만 대칭적으로 양쪽 모두에 변수가 올 수 있습니다. ``extendIfPossible``에서는 두 가지 추가 검사를 수행합니다. 첫째, 바인딩하려는 값 ``val`` 자체가 변수이고 이미 프레임에 바인딩되어 있다면 그 값을 풀어 다시 단일화합니다. 둘째, ``dependsOn``(발생 검사, occurs check)을 통해 변수가 자기 자신을 포함하는 항(예: ``?y = (f ?y)``)에 바인딩되는 순환 방정식을 거부합니다.footnote:[일반적으로 ``?y``를 ``?y``가 포함된 식과 단일화하려면 방정식 ``?y = <식>``의 고정점을 찾아야 합니다. 수학에서 무한 급수 latexmath:[y = 1 + y/2]는 latexmath:[y = 2]로 수렴하지만 latexmath:[y = 1 + 2y]에 같은 형식적 대입을 적용하면 발산하는 것과 마찬가지로, 임의의 순환 항을 허용하면 논리적 오류로 이어질 수 있으므로 ``dependsOn``으로 이를 차단합니다.]
+
+[source,lean]
+----
+partial def dependsOn (exp : Term) (v : VarKey) (frame : Frame) : Bool :=
+  match exp with
+  | .var w =>
+    if v == w then true
+    else
+      match bindingInFrame w frame with
+      | some boundVal => dependsOn boundVal v frame
+      | none          => false
+  | .pair h t => dependsOn h v frame || dependsOn t v frame
+  | _         => false
+
+mutual
+  partial def unifyMatch (p1 p2 : Term) (frame : Frame) : Option Frame :=
+    if p1 == p2 then
+      some frame
+    else
+      match p1, p2 with
+      | .var v1, _ => extendIfPossible v1 p2 frame
+      | _, .var v2 => extendIfPossible v2 p1 frame   -- *** 대칭 분기
+      | .pair h1 t1, .pair h2 t2 =>
+        match unifyMatch h1 h2 frame with
+        | none        => none
+        | some frame' => unifyMatch t1 t2 frame'
+      | _, _ => none
+
+  partial def extendIfPossible (v : VarKey) (val : Term) (frame : Frame) : Option Frame :=
+    match bindingInFrame v frame with
+    | some existing => unifyMatch existing val frame
+    | none =>
+      match val with
+      | .var w =>                                     -- *** 값이 변수인 경우
+        match bindingInFrame w frame with
+        | some boundW => unifyMatch (.var v) boundW frame
+        | none        => some (extend v val frame)
+      | _ =>
+        if dependsOn val v frame then                 -- *** 발생 검사 (occurs check)
+          none
+        else
+          some (extend v val frame)
+end
+----
+
+규칙을 적용하기 전에 다른 규칙 적용과 변수 이름이 충돌하지 않도록 규칙 안의 모든 변수를 고유한 ``ruleAppId``로 재명명합니다.
+
+[source,lean]
+----
+partial def renameTerm (id : Nat) : Term → Term
+  | .var v    => .var (makeNewVariable v id)
+  | .pair h t => .pair (renameTerm id h) (renameTerm id t)
+  | other     => other
+
+partial def renameQuery (id : Nat) : Query → Query
+  | .simple pat      => .simple (renameTerm id pat)
+  | .andQ qs         => .andQ (qs.map (renameQuery id))
+  | .orQ qs          => .orQ (qs.map (renameQuery id))
+  | .notQ q          => .notQ (renameQuery id q)
+  | .check name args => .check name (args.map (renameTerm id))
+  | .alwaysTrue      => .alwaysTrue
+
+def renameVariablesIn (rule : Rule) (ruleAppId : Nat) : Rule :=
+  { conclusion := renameTerm ruleAppId rule.conclusion,
+    body       := renameQuery ruleAppId rule.body }
+----
+
+[[sec-4-4-4-5]]
+===== 데이터베이스 유지 관리
+
+관련 없는 데이터베이스 항목을 불필요하게 검사하지 않도록, 첫 원소가 상수 기호인 단언과 규칙은 그 기호를 키로 삼아 해시 맵에 인덱싱해 둡니다. 규칙 결론은 변수로 시작할 수도 있으므로, 변수로 시작하는 규칙들은 별도 목록(``varRules``)에 보관해 두고 상수 기호로 시작하는 패턴을 조회할 때 함께 반환합니다.
+
+[source,lean]
+----
+structure QueryDB where
+  allAssertions     : List Term := []
+  indexedAssertions : Std.HashMap String (List Term) := {}
+  allRules          : List Rule := []
+  indexedRules      : Std.HashMap String (List Rule) := {}
+  varRules          : List Rule := []
+  ruleCounter       : Nat := 0
+
+def listToLStream : List α → LStream α
+  | []      => .empty
+  | x :: xs => .cons x (Thunk.mk fun _ => listToLStream xs)
+
+def indexKeyOf : Term → Option String
+  | .pair (.sym key) _ => some key
+  | _                  => none
+
+def startsWithVar : Term → Bool
+  | .pair (.var _) _ => true
+  | _                => false
+
+def QueryDB.addAssertion (db : QueryDB) (a : Term) : QueryDB :=
+  let idx := match indexKeyOf a with
+    | some k => db.indexedAssertions.insert k (a :: db.indexedAssertions.getD k [])
+    | none   => db.indexedAssertions
+  { db with allAssertions := a :: db.allAssertions, indexedAssertions := idx }
+
+def QueryDB.addRule (db : QueryDB) (r : Rule) : QueryDB :=
+  let (idx, vRules) :=
+    if startsWithVar r.conclusion then
+      (db.indexedRules, r :: db.varRules)
+    else
+      match indexKeyOf r.conclusion with
+      | some k => (db.indexedRules.insert k (r :: db.indexedRules.getD k []), db.varRules)
+      | none   => (db.indexedRules, db.varRules)
+  { db with allRules := r :: db.allRules, indexedRules := idx, varRules := vRules }
+
+def QueryDB.fetchAssertions (db : QueryDB) (pat : Term) : LStream Term :=
+  match indexKeyOf pat with
+  | some k => listToLStream (db.indexedAssertions.getD k [])
+  | none   => listToLStream db.allAssertions
+
+def QueryDB.fetchRules (db : QueryDB) (pat : Term) : LStream Rule :=
+  match indexKeyOf pat with
+  | some k =>
+    listToLStream (db.indexedRules.getD k [] ++ db.varRules)
+  | none   => listToLStream db.allRules
+----
+
+[[ex-4-70]]
+===== 연습문제 4.70
+
+원서의 가변 스트림 기반 데이터베이스에서 ``add-assertion!``은 다음과 같이 지역 ``let`` 바인딩으로 이전 스트림을 먼저 저장합니다.
+
+[source,lean]
+----
+-- 가변 참조 THE_ASSERTIONS를 갱신할 때:
+-- let oldAssertions ← theAssertions.get
+-- theAssertions.set (.cons assertion (Thunk.mk fun _ => oldAssertions))
+----
+
+만약 ``let oldAssertions`` 바인딩을 생략하고 지연된 꼬리 안에서 ``theAssertions.get``을 직접 읽으면 어떤 문제가 생깁니까? (힌트: 3.5.2절의 무한 스트림 ``ones`` 정의를 떠올려 보십시오.)
+
+[[sec-4-4-4-2]]
+===== 평가기
+
+이제 ``instantiate``와 핵심 평가기 ``qeval``, 그리고 이를 구성하는 ``simpleQuery``, ``conjoin``, ``disjoin``, ``negate``, ``evalCheck``, ``findAssertions``, ``applyRules``, ``applyRule``을 모두 연결합니다.
+
+``instantiate``는 항 안의 모든 변수를 프레임에 바인딩된 값으로 재귀적으로 치환합니다(바인딩된 값 안에 또 다른 변수가 있을 수 있으므로 재귀 호출합니다). 바인딩되지 않은 변수를 만났을 때의 동작은 ``unboundHandler`` 함수 인자로 받습니다.
+
+[source,lean]
+----
+partial def instantiate (exp : Term) (frame : Frame)
+    (unboundHandler : VarKey → Frame → Term) : Term :=
+  match exp with
+  | .var v =>
+    match bindingInFrame v frame with
+    | some val => instantiate val frame unboundHandler
+    | none     => unboundHandler v frame
+  | .pair h t =>
+    .pair (instantiate h frame unboundHandler)
+          (instantiate t frame unboundHandler)
+  | other => other
+----
+
+호스트 언어(Lean 4)의 술어를 실행하는 ``executeCheck``는 등록된 술어 이름과 인스턴스화된 인자들을 받아 불리언 결과를 반환합니다.
+
+[source,lean]
+----
+def executeCheck (predName : String) (args : List Term) : Bool :=
+  match predName, args with
+  | ">",  [.num a, .num b] => a > b
+  | "<",  [.num a, .num b] => a < b
+  | ">=", [.num a, .num b] => a ≥ b
+  | "<=", [.num a, .num b] => a ≤ b
+  | "==", [a, b]           => a == b
+  | "!=", [a, b]           => a != b
+  | _, _                   => false
+----
+
+이제 질의 평가기 ``qeval``과 하위 함수들을 상호 재귀로 정의합니다. 규칙 적용 시 유일한 식별자를 발급하기 위해 ``nextId : Nat``를 함께 전달하거나 ``IO.Ref Nat``를 사용할 수 있으며, 아래에서는 순수 함수형 구조를 유지하면서 깔끔하게 깊이와 분기를 반영하는 ``depth`` 카운터(또는 고유 ID 생성기)를 넘기는 방식으로 구현합니다.
+
+[source,lean]
+----
+def checkAnAssertion (assertion queryPat : Term) (queryFrame : Frame) : LStream Frame :=
+  match patternMatch queryPat assertion queryFrame with
+  | none        => .empty
+  | some frame' => singletonStream frame'
+
+def findAssertions (db : QueryDB) (pat : Term) (frame : Frame) : LStream Frame :=
+  streamFlatmap (fun datum => checkAnAssertion datum pat frame)
+                (db.fetchAssertions pat)
+
+mutual
+  partial def qeval (db : QueryDB) (idSeed : Nat)
+      (q : Query) (frameStream : LStream Frame) : LStream Frame :=
+    match q with
+    | .simple pat         => simpleQuery db idSeed pat frameStream
+    | .andQ conjuncts     => conjoin db idSeed conjuncts frameStream
+    | .orQ disjuncts      => disjoin db idSeed disjuncts frameStream
+    | .notQ inner         => negate db idSeed inner frameStream
+    | .check name args    => evalCheck name args frameStream
+    | .alwaysTrue         => frameStream
+
+  partial def simpleQuery (db : QueryDB) (idSeed : Nat)
+      (pat : Term) (frameStream : LStream Frame) : LStream Frame :=
+    streamFlatmap
+      (fun frame =>
+        streamAppendDelayed
+          (findAssertions db pat frame)
+          (Thunk.mk fun _ => applyRules db idSeed pat frame))
+      frameStream
+
+  partial def conjoin (db : QueryDB) (idSeed : Nat)
+      (conjuncts : List Query) (frameStream : LStream Frame) : LStream Frame :=
+    match conjuncts with
+    | []      => frameStream
+    | q :: qs =>
+      conjoin db (idSeed + 1000) qs (qeval db idSeed q frameStream)
+
+  partial def disjoin (db : QueryDB) (idSeed : Nat)
+      (disjuncts : List Query) (frameStream : LStream Frame) : LStream Frame :=
+    match disjuncts with
+    | []      => .empty
+    | q :: qs =>
+      interleaveDelayed
+        (qeval db idSeed q frameStream)
+        (Thunk.mk fun _ => disjoin db (idSeed + 1000) qs frameStream)
+
+  partial def negate (db : QueryDB) (idSeed : Nat)
+      (inner : Query) (frameStream : LStream Frame) : LStream Frame :=
+    streamFlatmap
+      (fun frame =>
+        match qeval db idSeed inner (singletonStream frame) with
+        | .empty => singletonStream frame
+        | _      => .empty)
+      frameStream
+
+  partial def evalCheck (predName : String) (args : List Term)
+      (frameStream : LStream Frame) : LStream Frame :=
+    streamFlatmap
+      (fun frame =>
+        let instArgs := args.map fun a =>
+          instantiate a frame (fun v _ => .var v)
+        if executeCheck predName instArgs then
+          singletonStream frame
+        else
+          .empty)
+      frameStream
+
+  partial def applyRules (db : QueryDB) (idSeed : Nat)
+      (pat : Term) (frame : Frame) : LStream Frame :=
+    let rec go (idx : Nat) : LStream Rule → LStream Frame
+      | .empty    => .empty
+      | .cons r t =>
+        interleaveDelayed
+          (applyRule db (idSeed * 31 + idx + 1) r pat frame)
+          (Thunk.mk fun _ => go (idx + 1) t.get)
+    go 0 (db.fetchRules pat)
+
+  partial def applyRule (db : QueryDB) (ruleAppId : Nat)
+      (rule : Rule) (queryPat : Term) (queryFrame : Frame) : LStream Frame :=
+    let cleanRule := renameVariablesIn rule ruleAppId
+    match unifyMatch queryPat cleanRule.conclusion queryFrame with
+    | none        => .empty
+    | some frame' => qeval db (ruleAppId + 1) cleanRule.body (singletonStream frame')
+end
+----
+
+[[sec-4-4-4-1]]
+===== 드라이버 루프와 인스턴스화
+
+이제 질의 시스템의 드라이버 루프를 완성합니다. 드라이버는 입력을 읽어 ``assert!`` 명령이면 데이터베이스에 단언이나 규칙을 추가하고, 일반 질의이면 빈 프레임 단일 스트림과 함께 ``qeval``을 호출한 뒤 각 결과 프레임으로 질의를 인스턴스화하여 출력합니다.
+
+[source,lean]
+----
+partial def displayLStream (limit : Nat) : LStream String → IO Unit
+  | .empty    => pure ()
+  | .cons h t =>
+    if limit == 0 then
+      IO.println "... (출력 제한에 도달했습니다)"
+    else do
+      IO.println h
+      displayLStream (limit - 1) t.get
+
+def runQuery (db : QueryDB) (q : Query) (pat : Term) (limit : Nat := 20) : IO Unit := do
+  let frames := qeval db 1 q (singletonStream emptyFrame)
+  let results := streamMap
+    (fun frame =>
+      let inst := instantiate pat frame (fun v _ => .sym (formatVar v))
+      reprStr inst)
+    frames
+  displayLStream limit results
+----
+
+[[ex-4-71]]
+===== 연습문제 4.71
+
+루이스 리즈너는 ``simpleQuery``와 ``disjoin``에서 왜 굳이 명시적으로 ``Thunk.mk``(원서의 ``delay``)를 사용하는지 의아해합니다. ``streamAppendDelayed``와 ``interleaveDelayed`` 대신 두 번째 인자를 즉시 평가하는 ``streamAppend``와 ``interleave``를 사용하면 어떤 질의에서 바람직하지 않은 동작이 발생하는지 예를 들어 설명하십시오.
+
+[[ex-4-72]]
+===== 연습문제 4.72
+
+``disjoin``과 ``streamFlatmap``은 스트림을 단순히 이어 붙이지 않고 왜 ``interleaveDelayed``로 번갈아 섞어(interleave) 합칩니까? 번갈아 섞는 편이 더 나은 구체적인 예를 드십시오. (힌트: 3.5.3절에서 ``interleave``를 사용한 이유를 떠올려 보십시오.)
+
+[[ex-4-73]]
+===== 연습문제 4.73
+
+``flattenStream``은 왜 ``Thunk.mk``를 명시적으로 사용합니까? 만약 지연 없이 ``interleave h (flattenStream t.get)``처럼 정의하면 어떤 문제가 생깁니까?
+
+[[ex-4-74]]
+===== 연습문제 4.74
+
+알리사 해커는 ``negate``, ``evalCheck``, ``findAssertions``에서는 매핑 함수가 항상 빈 스트림 또는 단일 원소 스트림만 반환하므로 스트림을 번갈아 섞을 필요가 없다고 주장하며 더 단순한 ``simpleStreamFlatmap``을 제안합니다.
+
+[source,lean]
+----
+def simpleStreamFlatmap (proc : α → LStream β) (s : LStream α) : LStream β :=
+  simpleFlatten (streamMap proc s)
+
+partial def simpleFlatten (ss : LStream (LStream α)) : LStream α :=
+  -- 빈 스트림을 걸러내고 각 단일 원소 스트림의 head를 추출하도록 완성하십시오.
+  sorry
+----
+
+a. ``simpleFlatten``을 완성하십시오.
+b. 이 방식으로 바꾸어도 질의 시스템의 동작은 변하지 않습니까?
+
+[[ex-4-75]]
+===== 연습문제 4.75
+
+지정된 질의를 만족하는 항목이 데이터베이스에 **정확히 하나**일 때만 성공하는 새로운 특수 형식 ``Query.unique (inner : Query)``를 구현하십시오. 예를 들어 ``.unique (.simple (fact "job" [qvar "x", list ["computer", "wizard"]]))``은 벤 비트디들 한 명뿐이므로 성공하지만, ``computer programmer``에 대해서는 두 명이므로 빈 스트림을 반환합니다. ``qeval``에 ``unique`` 분기를 추가하고 ``uniquelyAsserted`` 함수를 작성한 뒤, 정확히 한 명의 부하 직원만 감독하는 모든 사람을 찾는 질의로 시험해 보십시오.
+
+[[ex-4-76]]
+===== 연습문제 4.76
+
+``andQ``를 직렬로 처리하는 구현(<<fig-4-5>>)은 우아하지만, 데이터베이스 크기가 latexmath:[N]이고 각 질의가 약 latexmath:[N/k]개의 프레임을 생성한다면 두 번째 질의를 평가할 때 latexmath:[N^2/k]번의 매칭이 발생합니다. 대신 두 절을 **독립적으로** 평가한 뒤 서로 양립 가능한(compatible) 출력 프레임 쌍을 합치는 전략을 쓰면 latexmath:[N^2/k^2]번의 호환성 검사만으로 충분합니다. 두 프레임을 받아 바인딩이 양립 가능한지 확인하고 병합하는 함수를 작성하여 이 전략으로 ``conjoin``을 재구현하십시오.
+
+[[ex-4-77]]
+===== 연습문제 4.77
+
+<<sec-4-4-3>>에서 ``notQ``와 ``check``가 바인딩되지 않은 변수가 있는 프레임에 적용되면 기대와 다른 결과를 낸다는 것을 보았습니다. 이 결함을 해결하는 방법을 고안하십시오. 한 가지 아이디어는 필요한 변수가 모두 바인딩될 때까지 필터링을 지연하는 "약속(promise)"을 프레임에 부착해 두었다가 조건이 갖춰지는 즉시 실행하는 것입니다.
+
+[[ex-4-78]]
+===== 연습문제 4.78
+
+질의 언어를 스트림 프로세스가 아니라 <<sec-4-3>>의 ``amb`` 평가기 위에서 동작하는 **비결정적 프로그램**으로 재설계하십시오. 이 접근에서는 각 질의가 답을 하나씩 내놓고 사용자가 ``try-again``을 입력해 다음 답을 보게 됩니다. 스트림 기반 구현과 동작이 미묘하게 달라지는 예를 찾아 설명하십시오.
+
+[[ex-4-79]]
+===== 연습문제 4.79
+
+4.1절의 평가기에서는 지역 환경(local environment)을 사용하여 매개변수 이름 충돌을 피했습니다. 반면 질의 시스템에서는 규칙을 적용할 때마다 모든 변수를 고유한 이름으로 재명명하는 전략을 썼습니다. 재명명 대신 **환경**을 사용하여 규칙을 적용하는 방식을 구현해 보십시오. 나아가 이 환경 구조를 토대로 "만약 latexmath:[P]가 참이라고 가정하면 latexmath:[A]와 latexmath:[B]를 연역할 수 있다"와 같은 문맥 내 연역 구문을 어떻게 설계할 수 있을지 탐구해 보십시오. (이 문제는 열린 연구 주제입니다.)

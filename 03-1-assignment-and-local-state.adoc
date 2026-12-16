@@ -1,0 +1,489 @@
+[[sec-3-1]]
+=== 대입과 국소 상태
+
+우리는 흔히 세상을 독립적인 객체들이 모여 있는 곳으로 바라보며, 각 객체는 시간에 따라 변하는 상태를 지닌다고 생각합니다. 어떤 객체의 행동이 과거 이력(history)의 영향을 받을 때, 그 객체는 "상태를 가진다(have state)"고 말합니다. 예를 들어 은행 계좌는 "100달러를 인출할 수 있는가?"라는 질문에 대한 답이 과거의 입출금 이력에 따라 달라지므로 상태를 가집니다. 객체의 상태는 하나 이상의 **상태 변수(state variables)**로 특징지을 수 있으며, 이 변수들은 객체의 현재 행동을 결정하는 데 필요한 과거 이력의 핵심 정보를 보관합니다. 단순한 은행 시스템이라면 계좌 거래 내역 전체를 기억하는 대신 현재 잔액(balance) 하나로 계좌의 상태를 표현할 수 있습니다.
+
+수많은 객체로 이루어진 시스템에서 객체들이 완전히 독립적인 경우는 드뭅니다. 객체들은 상호작용을 통해 서로의 상태에 영향을 미치며, 이로 인해 한 객체의 상태 변수가 다른 객체의 상태 변수와 결합됩니다. 실제로 시스템을 개별 객체들의 모임으로 보는 관점은, 시스템의 상태 변수들을 서로 밀접하게 결합된 하위 시스템들로 묶을 수 있고, 그 하위 시스템들 사이에는 느슨한 결합만 존재할 때 가장 유용합니다.
+
+시스템에 대한 이러한 관점은 계산 모델을 조직하는 강력한 틀이 됩니다. 모델이 모듈화되려면, 실제 시스템의 객체들에 대응하는 계산 객체들로 분해되어야 합니다. 각 계산 객체는 실제 객체의 상태를 기술하는 자신만의 **국소 상태 변수(local state variables)**를 가져야 합니다. 모델링 대상 객체의 상태가 시간에 따라 변하므로, 대응하는 계산 객체의 상태 변수 역시 변해야 합니다. 시스템 속 시간의 흐름을 컴퓨터 내부의 경과 시간으로 모델링하기로 선택했다면, 프로그램이 실행되는 동안 행동이 변하는 계산 객체를 만들 수단이 필요합니다. 특히 상태 변수를 프로그래밍 언어의 변수로 모델링하려면, 이름이나 참조에 연결된 값을 바꿀 수 있는 **대입 연산(assignment operator)**이 필요합니다.
+
+==== 국소 상태 변수
+
+시간에 따라 변하는 상태를 가진 계산 객체가 무엇인지 살펴보기 위해, 은행 계좌에서 돈을 인출하는 상황을 모델링해 보겠습니다. 인출할 금액 ``amount``를 인수로 받는 프로시저 ``withdraw``를 사용합니다. 계좌에 요청한 금액을 감당할 만큼 충분한 돈이 있으면 인출 후 남은 잔액을 반환하고, 그렇지 않으면 ``"Insufficient funds"``(잔액 부족) 메시지를 반환해야 합니다. 예를 들어 계좌에 처음 100달러가 들어 있다면, ``withdraw``를 연속해서 호출했을 때 다음과 같은 응답을 얻어야 합니다.
+
+[source,lean]
+----
+-- 초기 잔액 100에서 시작
+-- withdraw 25  => Except.ok 75
+-- withdraw 25  => Except.ok 50
+-- withdraw 60  => Except.error "Insufficient funds"
+-- withdraw 15  => Except.ok 35
+----
+
+``withdraw 25``를 두 번 평가했는데 서로 다른 결과가 나온다는 점에 주목하십시오. 이는 지금까지 우리가 다룬 프로시저와는 전혀 다른 행동입니다. 1장과 2장에서 작성한 모든 함수는 수학적 함수를 계산하는 명세로 볼 수 있었습니다. 같은 함수에 같은 인수를 주면 언제나 똑같은 결과를 돌려주었습니다.footnote:[엄밀히 말해 1.2.6절의 난수 생성기나 2.4.3절의 동적 연산/타입 테이블 같은 예외가 있었지만, 대입과 가변 참조를 도입하기 전까지는 우리 손으로 그런 상태 기반 프로시저를 직접 만들 수 없었습니다.]
+
+Lean 4는 본질적으로 순수 함수형 언어이므로, 일반 ``def``나 ``let``으로 묶은 이름은 불변(immutable)입니다. 따라서 시간에 따라 값이 바뀌는 상태 변수를 구현하려면, Lean 4 표준 라이브러리가 제공하는 가변 참조 셀 **``IO.Ref``**를 사용합니다. ``IO.mkRef v``는 초기값 ``v``가 담긴 가변 저장소(참조 셀)를 생성하고, ``ref.get``으로 현재 값을 읽으며, ``ref.set v'``으로 새 값을 대입합니다. 이러한 상태 읽기·쓰기 연산은 순수 계산이 아니므로 모두 ``IO`` 모나드 안에서 ``do`` 표기법으로 순차 실행됩니다.
+
+먼저 ``balance``라는 ``IO.Ref Int``를 외부에 두고 이를 참조하는 ``withdraw``를 작성해 보겠습니다.
+
+[source,lean]
+----
+def makeGlobalWithdraw (balance : IO.Ref Int) (amount : Int)
+    : IO (Except String Int) := do
+  let current ← balance.get
+  if current >= amount then
+    balance.set (current - amount)
+    return .ok (current - amount)
+  else
+    return .error "Insufficient funds"
+----
+
+잔액을 줄이는 핵심 연산은 다음과 같습니다.
+
+[source,lean]
+----
+balance.set (current - amount)
+----
+
+일반적으로 ``ref.set newValue``는 가변 참조 ``ref``가 가리키는 저장소의 값을 ``newValue``로 바꿉니다.footnote:[``IO.Ref.set``의 반환 타입은 ``IO Unit``입니다. 즉, 반환값 자체를 쓰기 위해서가 아니라 상태를 바꾸는 부수 효과(side effect)를 위해 호출합니다. 또한 기존 값을 변환해 저장할 때는 ``balance.modify (· - amount)``처럼 ``modify`` 메서드를 쓸 수도 있습니다.] 또한 ``do`` 블록은 여러 ``IO`` 동작을 위에서 아래로 차례대로 실행하고 마지막 식의 값을 전체 블록의 결과로 돌려줍니다(Scheme의 ``begin`` 특수 형식에 해당합니다).
+
+하지만 위 방식처럼 ``balance``가 바깥 영역에 노출되어 있으면 문제가 생깁니다. ``balance``에 접근할 수 있는 다른 어떤 코드라도 잔액을 임의로 읽거나 바꿀 수 있기 때문입니다. ``balance``를 ``withdraw`` 내부로 숨겨서, 오직 ``withdraw``만이 ``balance``에 직접 접근하고 외부는 반드시 ``withdraw``를 통해서만 간접적으로 접근하도록 만든다면 계좌의 국소 상태 변수라는 개념을 훨씬 정확하게 모델링할 수 있습니다.
+
+Lean 4에서는 ``IO`` 동작 안에서 ``IO.mkRef``로 지역 참조를 생성한 뒤, 그 참조를 포획(capture)한 클로저(익명 함수 ``fun amount => ...``)를 반환하면 ``balance``를 완벽하게 내부화할 수 있습니다.
+
+[source,lean]
+----
+def newWithdraw : IO (Int → IO (Except String Int)) := do
+  let balance ← IO.mkRef (100 : Int)
+  return fun amount => do
+    let current ← balance.get
+    if current >= amount then
+      balance.set (current - amount)
+      return .ok (current - amount)
+    else
+      return .error "Insufficient funds"
+----
+
+여기서 ``let balance ← IO.mkRef 100``은 초기값 100을 담은 국소 가변 참조를 만듭니다. 그 안에서 ``fun amount => do ...``를 반환하면, 생성된 함수는 ``balance`` 참조를 자신만의 환경 안에 **캡슐화(encapsulation)**하여 간직합니다.footnote:[프로그래밍 언어 용어로, 변수 ``balance``가 반환된 함수 안에 __캡슐화되었다(encapsulated)__고 말합니다. 캡슐화는 **정보 은닉 원리(hiding principle)**라는 일반 시스템 설계 원리를 반영합니다. 즉, 시스템의 각 부분이 서로를 함부로 건드리지 못하게 보호하고, 꼭 "알아야 할 필요가 있는" 부분에만 접근을 허용함으로써 시스템을 더 모듈화되고 견고하게 만드는 것입니다.] 외부에서는 ``balance``에 직접 접근할 방법이 전혀 없습니다.
+
+가변 참조와 국소 변수를 결합하는 이 기법은 국소 상태를 가진 계산 객체를 만드는 일반적인 방법입니다. 그러나 여기에는 중대한 문제가 숨어 있습니다. 1.1.5절에서 프로시저 적용의 의미를 설명하기 위해 도입했던 **치환 모델(substitution model)**이 대입과 가변 상태를 만나면 더 이상 작동하지 않기 때문입니다(3.1.3절에서 그 이유를 자세히 살펴보겠습니다). 따라서 3.2절에서는 클로저와 가변 상태의 동작을 정확히 설명하는 새로운 계산 모델인 **환경 모델**을 도입할 것입니다. 그 전에 먼저 ``newWithdraw``에서 출발한 몇 가지 변형을 살펴보겠습니다.
+
+다음 함수 ``makeWithdraw``는 초기 잔액 ``initialBalance``를 받아 독립적인 "인출 처리기" 객체를 생성합니다.
+
+[source,lean]
+----
+def makeWithdraw (initialBalance : Int) : IO (Int → IO (Except String Int)) := do
+  let balance ← IO.mkRef initialBalance
+  return fun amount => do
+    let current ← balance.get
+    if current >= amount then
+      balance.set (current - amount)
+      return .ok (current - amount)
+    else
+      return .error "Insufficient funds"
+----
+
+``makeWithdraw``를 두 번 호출하면 서로 완전히 독립된 두 객체 ``w1``과 ``w2``를 만들 수 있습니다.
+
+[source,lean]
+----
+def demoWithdraw : IO Unit := do
+  let w1 ← makeWithdraw 100
+  let w2 ← makeWithdraw 100
+  IO.println (← w1 50)   -- Except.ok 50
+  IO.println (← w2 70)   -- Except.ok 30
+  IO.println (← w2 40)   -- Except.error "Insufficient funds"
+  IO.println (← w1 40)   -- Except.ok 10
+
+#eval demoWithdraw
+----
+
+``w1``과 ``w2``는 각자 독립된 국소 상태 변수 ``balance``를 가집니다. 한 계좌에서 돈을 인출해도 다른 계좌에는 전혀 영향을 미치지 않습니다.
+
+이제 인출뿐만 아니라 입금도 처리하는 은행 계좌 객체를 만들어 봅시다. 2.4.3절에서 배운 **메시지 패싱(message-passing)** 스타일을 국소 상태 변경과 결합할 수 있습니다. Lean 4에서는 받을 수 있는 메시지의 종류를 대수적 데이터 타입 ``AccountMsg``로 정의하면 오타나 잘못된 메시지를 컴파일 시점에 원천 차단할 수 있습니다.
+
+[source,lean]
+----
+inductive AccountMsg where
+  | withdraw
+  | deposit
+
+def makeAccount (initialBalance : Int)
+    : IO (AccountMsg → Int → IO (Except String Int)) := do
+  let balance ← IO.mkRef initialBalance
+  let withdraw (amount : Int) : IO (Except String Int) := do
+    let current ← balance.get
+    if current >= amount then
+      balance.set (current - amount)
+      return .ok (current - amount)
+    else
+      return .error "Insufficient funds"
+  let deposit (amount : Int) : IO (Except String Int) := do
+    let current ← balance.get
+    balance.set (current + amount)
+    return .ok (current + amount)
+  let dispatch (m : AccountMsg) : Int → IO (Except String Int) :=
+    match m with
+    | .withdraw => withdraw
+    | .deposit  => deposit
+  return dispatch
+----
+
+``makeAccount``를 호출할 때마다 국소 상태 변수 ``balance``를 품은 환경이 새로 만들어지고, 그 안에서 ``withdraw``, ``deposit``, 그리고 메시지를 받아 해당 내부 함수를 돌려주는 ``dispatch``가 정의됩니다. 반환된 ``dispatch`` 자체가 바로 은행 계좌 객체입니다. 사용 예는 다음과 같습니다.
+
+[source,lean]
+----
+def demoAccount : IO Unit := do
+  let acc ← makeAccount 100
+  IO.println (← acc .withdraw 50)  -- Except.ok 50
+  IO.println (← acc .withdraw 60)  -- Except.error "Insufficient funds"
+  IO.println (← acc .deposit 40)   -- Except.ok 90
+  IO.println (← acc .withdraw 60)  -- Except.ok 30
+
+#eval demoAccount
+----
+
+``let acc2 ← makeAccount 100``을 추가로 실행하면 자신만의 국소 ``balance``를 유지하는 완전히 별개의 계좌 객체가 만들어집니다.
+
+===== 연습문제 3.1
+
+**누산기(accumulator)**는 숫자 인수 하나를 받아 반복 호출되면서 그 값들을 합산해 누적하는 객체입니다. 호출될 때마다 현재까지 누적된 합계를 반환합니다. 초기값을 인수로 받아 독립적인 합계를 유지하는 누산기를 생성하는 함수 ``makeAccumulator : Int → IO (Int → IO Int)``를 작성하십시오. 예를 들어 다음과 같이 동작해야 합니다.
+
+[source,lean]
+----
+def demoAcc : IO Unit := do
+  let a ← makeAccumulator 5
+  IO.println (← a 10)  -- 15
+  IO.println (← a 10)  -- 25
+----
+
+===== 연습문제 3.2
+
+소프트웨어 테스트에서는 계산 도중 특정 함수가 몇 번 호출되었는지 세는 기능이 유용합니다. 인수 하나를 받는 순수 함수 ``f : α → β``를 입력받아, 내부 카운터를 유지하는 감시 함수 ``mf``를 돌려주는 ``makeMonitored``를 작성하십시오. 이를 위해 다음과 같은 요청 타입을 정의할 수 있습니다.
+
+[source,lean]
+----
+inductive MonitorReq (α : Type) where
+  | call (x : α)
+  | howManyCalls
+  | resetCount
+
+inductive MonitorRes (β : Type) where
+  | value (y : β)
+  | count (n : Nat)
+  | reset
+----
+
+``mf .howManyCalls``는 현재 카운터 값을 반환하고, ``mf .resetCount``는 카운터를 0으로 초기화하며, ``mf (.call x)``는 카운터를 1 증가시키고 ``f x``의 결과를 반환해야 합니다. 예를 들어 ``Float.sqrt``를 감시하도록 만들어 다음을 확인하십시오.
+
+[source,lean]
+----
+-- let s ← makeMonitored Float.sqrt
+-- s (.call 100.0)   => MonitorRes.value 10.0
+-- s .howManyCalls   => MonitorRes.count 1
+----
+
+===== 연습문제 3.3
+
+``makeAccount``를 수정하여 비밀번호로 보호되는 계좌를 생성하도록 만드십시오. 즉, ``makeAccount``는 초기 잔액과 함께 비밀번호(``String``)를 인수로 받아야 합니다.
+
+[source,lean]
+----
+-- let acc ← makeAccount 100 "secret-password"
+-- acc "secret-password" .withdraw 40       => Except.ok 60
+-- acc "some-other-password" .deposit 50    => Except.error "Incorrect password"
+----
+
+계좌 객체는 생성 시 등록한 비밀번호가 함께 전달된 요청만 처리하고, 비밀번호가 틀리면 오류 메시지 ``"Incorrect password"``를 반환해야 합니다.
+
+===== 연습문제 3.4
+
+연습문제 3.3의 ``makeAccount``에 국소 상태 변수를 하나 더 추가하여, 잘못된 비밀번호로 연속해서 7회를 초과해 접근을 시도하면 ``callTheCops : IO Unit`` 함수를 호출하도록 수정하십시오. (올바른 비밀번호로 접근하면 연속 실패 횟수는 0으로 초기화되어야 합니다.)
+
+==== 대입을 도입할 때 얻는 이점
+
+앞으로 살펴보겠지만, 언어에 대입과 가변 상태를 도입하면 만만치 않은 개념적 난제에 부딪히게 됩니다. 그럼에도 시스템을 국소 상태를 가진 객체들의 모임으로 바라보는 관점은 모듈화된 설계를 유지하는 데 매우 강력한 기법입니다. 간단한 예로, 호출될 때마다 무작위로 선택한 자연수를 반환하는 프로시저 ``rand``의 설계를 생각해 봅시다.
+
+"무작위로 선택한다"는 말이 정확히 무엇을 뜻하는지는 사실 간단하지 않습니다. 우리가 원하는 것은 ``rand``를 연속 호출했을 때 균등 분포의 통계적 성질을 지닌 수열이 나오는 것입니다. 수열을 생성하는 구체적인 수학적 기법 대신, 주어진 수 latexmath:[x_1]에서 출발해
+
+[source,lean]
+----
+-- x₂ = randUpdate x₁
+-- x₃ = randUpdate x₂
+----
+
+와 같이 다음 수를 계산하는 함수 ``randUpdate : Nat → Nat``가 이미 주어졌다고 가정합시다.footnote:[``randUpdate``를 구현하는 대표적인 방법은 선형 합동 생성기(LCG)로, 적절한 상수 latexmath:[a, b, m]에 대해 latexmath:[x \mapsto (ax + b) \bmod m]을 계산하는 것입니다. Knuth(1981) 3장에 난수 생성과 통계적 검증에 대한 광범위한 논의가 있습니다. ``randUpdate``는 순수한 수학적 함수이므로, 생성되는 수열은 엄밀히 말해 결정론적인 **의사 난수(pseudo-random)** 수열입니다.] 예를 들어 Lean 4에서는 다음과 같은 선형 합동 생성기를 정의할 수 있습니다.
+
+[source,lean]
+----
+def randomInit : Nat := 123456789
+
+def randUpdate (x : Nat) : Nat :=
+  (1103515245 * x + 12345) % 2147483648
+----
+
+이제 국소 상태 변수 ``x``를 ``randomInit``으로 초기화하고, 호출될 때마다 ``x``를 ``randUpdate x``로 갱신한 뒤 그 값을 반환하는 난수 생성기 ``makeRand``를 구현할 수 있습니다.
+
+[source,lean]
+----
+def makeRand (init : Nat := randomInit) : IO (IO Nat) := do
+  let x ← IO.mkRef init
+  return do
+    let next := randUpdate (← x.get)
+    x.set next
+    return next
+----
+
+물론 대입을 쓰지 않고도 ``randUpdate``를 직접 호출해 똑같은 난수열을 얻을 수 있습니다. 그러나 그렇게 하면 난수를 사용하는 프로그램의 모든 부분이 현재의 ``x`` 값을 직접 기억하고 다음 ``randUpdate`` 호출에 넘겨주어야 합니다. 이것이 얼마나 번거로운지 **몬테카를로 시뮬레이션(Monte Carlo simulation)** 예제를 통해 확인해 봅시다.
+
+몬테카를로 방법은 거대한 집합에서 무작위로 표본 실험을 수행하고, 그 결과를 집계해 추정한 확률로부터 결론을 도출하는 기법입니다. 예를 들어, 무작위로 고른 두 정수가 서로소일 확률(즉, 최대공약수가 1일 확률)이 latexmath:[6/\pi^2]이라는 체사로(E. Cesàro)의 정리를 이용하면 latexmath:[\pi]의 근삿값을 구할 수 있습니다.footnote:[체사로의 정리에 대한 증명과 논의는 Knuth(1981) 4.5.2절을 참고하십시오.] 수많은 시행을 반복하여 두 난수의 최대공약수가 1인 비율을 구하면 latexmath:[6/\pi^2]의 추정치를 얻고, 이로부터 latexmath:[\pi \approx \sqrt{6 / p}]를 계산할 수 있습니다.
+
+프로그램의 핵심은 시행 횟수 ``trials``와 매번 ``IO Bool``을 반환하는 실험 동작 ``experiment``를 인수로 받는 범용 함수 ``monteCarlo``입니다.
+
+[source,lean]
+----
+def monteCarlo (trials : Nat) (experiment : IO Bool) : IO Float := do
+  let rec iter (remaining passed : Nat) : IO Float := do
+    if remaining == 0 then
+      return passed.toFloat / trials.toFloat
+    else if (← experiment) then
+      iter (remaining - 1) (passed + 1)
+    else
+      iter (remaining - 1) passed
+  iter trials 0
+
+def estimatePi (trials : Nat) : IO Float := do
+  let rand ← makeRand
+  let cesaroTest : IO Bool := do
+    let a ← rand
+    let b ← rand
+    return Nat.gcd a b == 1
+  let ratio ← monteCarlo trials cesaroTest
+  return Float.sqrt (6.0 / ratio)
+----
+
+이제 국소 상태와 대입을 전혀 쓰지 않고 ``randUpdate``를 직접 전달하는 순수 함수형 버전과 비교해 봅시다.
+
+[source,lean]
+----
+def randomGcdTest (trials initialX : Nat) : Float :=
+  let rec iter (remaining passed x : Nat) : Float :=
+    if remaining == 0 then
+      passed.toFloat / trials.toFloat
+    else
+      let x1 := randUpdate x
+      let x2 := randUpdate x1
+      if Nat.gcd x1 x2 == 1 then
+        iter (remaining - 1) (passed + 1) x2
+      else
+        iter (remaining - 1) passed x2
+  iter trials 0 initialX
+
+def estimatePiPure (trials : Nat) : Float :=
+  Float.sqrt (6.0 / randomGcdTest trials randomInit)
+----
+
+두 번째 프로그램도 여전히 짧기는 하지만, 모듈성이 뼈아프게 훼손되어 있습니다. 첫 번째 버전에서는 몬테카를로 기법 자체를 임의의 ``experiment``를 받는 일반적인 ``monteCarlo`` 함수로 깔끔하게 분리할 수 있었습니다. 반면 국소 상태가 없는 두 번째 버전에서는 ``randomGcdTest``가 난수 ``x1``과 ``x2``를 직접 생성하고, 다음 반복을 위해 ``x2``를 인수로 되돌려 보내야 합니다. 이로 인해 시행 결과를 집계하는 로직과 "이번 실험은 난수를 두 개 사용한다"는 세부 사항이 뒤엉켜 버립니다. 심지어 최상위 함수 ``estimatePiPure``마저 초기 난수값 ``randomInit``을 알아야 합니다. 난수 생성기의 내부 구현이 프로그램의 다른 부분으로 새어 나온 탓에, 몬테카를로 기법을 다른 문제에 재사용하기가 어려워진 것입니다.
+
+[NOTE]
+====
+**Lean 4의 ``StateM`` 모나드**: 흥미롭게도 Lean 4에서는 가변 메모리(``IO.Ref``) 없이도 순수 함수형 세계 안에서 상태 전달의 번거로움을 감추는 **``StateM``** 모나드를 사용할 수 있습니다. 예를 들어 ``def randS : StateM Nat Nat := do let x ← get; let next := randUpdate x; set next; return next``처럼 작성하면, ``monteCarlo``를 임의의 모나드 ``[Monad m]``에 대해 추상화하여 순수성과 모듈성을 동시에 얻을 수 있습니다. 그럼에도 시스템의 여러 독립 객체가 각자 자기만의 상태를 품고 상호작용하는 상황을 직관적으로 모델링할 때 국소 상태 객체의 관점이 여전히 중요합니다.
+====
+
+몬테카를로 예제가 보여 주는 일반적 현상은 다음과 같습니다. 복잡한 프로세스의 한 부분에서 바라보면 다른 부분들은 시간에 따라 변하는 숨겨진 국소 상태를 가진 것처럼 보입니다. 이러한 분해를 그대로 반영하는 프로그램을 작성하려면, 은행 계좌나 난수 생성기처럼 시간에 따라 행동이 변하는 계산 객체를 만들어야 합니다. 우리는 국소 상태 변수로 상태를 모델링하고, 그 변수에 대한 대입으로 상태의 변화를 모델링합니다.
+
+이 논의만 보면, 대입을 도입해 상태를 국소 변수에 숨기는 쪽이 모든 상태를 매개변수로 일일이 넘기는 것보다 무조건 더 모듈화된 설계를 준다고 결론짓고 싶어집니다. 안타깝게도 이야기는 그리 단순하지 않습니다.
+
+===== 연습문제 3.5
+
+**몬테카를로 적분(Monte Carlo integration)**은 몬테카를로 시뮬레이션으로 정적분을 추정하는 방법입니다. 어떤 영역에 점 latexmath:[(x, y)]가 속하면 참, 그렇지 않으면 거짓을 반환하는 술어 latexmath:[P(x, y)]로 영역이 주어진다고 합시다. 예를 들어 중심이 latexmath:[(5, 7)]이고 반지름이 3인 원 내부는 latexmath:[(x - 5)^2 + (y - 7)^2 \le 3^2]으로 표현됩니다. 이 영역의 넓이를 추정하려면 먼저 영역을 완전히 포함하는 직사각형(예: 대각선 꼭짓점이 latexmath:[(2, 4)]와 latexmath:[(8, 10)]인 직사각형)을 고릅니다. 그다음 직사각형 안에서 무작위로 점 latexmath:[(x, y)]를 뽑아 latexmath:[P(x, y)]를 검사합니다. 충분히 많은 점을 뽑아 영역 안에 떨어진 비율을 구한 뒤 직사각형 전체의 넓이를 곱하면 영역의 넓이 추정치를 얻을 수 있습니다.
+
+술어 ``p : Float → Float → Bool``, 직사각형의 경계 ``x1 x2 y1 y2 : Float``, 시행 횟수 ``trials : Nat``를 인수로 받는 ``estimateIntegral``을 작성하십시오. 앞서 작성한 ``monteCarlo`` 함수를 그대로 활용해야 합니다. 그리고 단위원(반지름 1인 원)의 넓이를 측정하여 latexmath:[\pi]의 근삿값을 구해 보십시오.
+
+주어진 구간 ``[low, high)``에서 무작위 부동소수점 수를 뽑는 보조 함수 ``randomInRange``를 ``rand``(또는 ``IO.rand``)를 이용해 다음과 같이 작성해 활용할 수 있습니다.
+
+[source,lean]
+----
+def randomInRange (rand : IO Nat) (low high : Float) : IO Float := do
+  let r ← rand
+  let unit := (r % 1000000).toFloat / 1000000.0
+  return low + unit * (high - low)
+----
+
+===== 연습문제 3.6
+
+난수 생성기를 특정 시드(seed) 값으로 초기화하여 동일한 난수열을 재현할 수 있으면 테스트와 디버깅에 매우 편리합니다. 다음 요청 타입을 받아 동작하는 ``makeResettableRand``를 설계하십시오.
+
+[source,lean]
+----
+inductive RandMsg where
+  | generate
+  | reset (newSeed : Nat)
+----
+
+``rand .generate``는 새 난수를 생성해 반환하고, ``rand (.reset v)``는 내부 상태 변수를 ``v``로 재설정해야 합니다.
+
+==== 대입을 도입할 때 치르는 대가
+
+지금까지 보았듯 가변 상태와 대입을 사용하면 국소 상태를 가진 객체를 자연스럽게 모델링할 수 있습니다. 하지만 이 이점에는 만만치 않은 대가가 따릅니다. 대입이 개입하는 순간 1.1.5절에서 배운 치환 모델로는 더 이상 프로시저 적용을 해석할 수 없기 때문입니다. 더 나아가, 객체와 대입을 다루는 데는 "깔끔한" 수학적 성질을 갖춘 단순한 모델이 존재하지 않습니다.
+
+대입을 전혀 사용하지 않는 한, 같은 프로시저에 같은 인수를 주어 두 번 평가하면 언제나 같은 결과가 나오므로 프로시저는 수학적 함수로 간주할 수 있습니다. 1장과 2장에서처럼 대입 없이 프로그램을 작성하는 방식을 **함수형 프로그래밍(functional programming)**이라고 합니다.
+
+대입이 어떻게 문제를 복잡하게 만드는지 이해하기 위해, 3.1.1절의 ``makeWithdraw``에서 잔액 부족 검사를 뺀 단순화 버전을 생각해 봅시다.
+
+[source,lean]
+----
+def makeSimplifiedWithdraw (initialBalance : Int) : IO (Int → IO Int) := do
+  let balance ← IO.mkRef initialBalance
+  return fun amount => do
+    let current ← balance.get
+    balance.set (current - amount)
+    balance.get
+
+-- 사용 예:
+-- let w ← makeSimplifiedWithdraw 25
+-- w 20   => 5
+-- w 10   => -5
+----
+
+이제 가변 상태를 전혀 쓰지 않는 순수 함수 ``makeDecrementer``와 비교해 봅시다.
+
+[source,lean]
+----
+def makeDecrementer (balance : Int) : Int → Int :=
+  fun amount => balance - amount
+
+-- 사용 예:
+-- let d := makeDecrementer 25
+-- d 20   => 5
+-- d 10   => 15
+----
+
+``makeDecrementer``는 지정된 값 ``balance``에서 입력값을 빼는 함수를 반환하지만, 연속 호출에 걸쳐 상태가 누적되지 않습니다. 우리는 치환 모델로 ``makeDecrementer``의 동작을 완벽하게 설명할 수 있습니다. 예를 들어 ``(makeDecrementer 25) 20``의 평가는 다음과 같이 단계적으로 축약됩니다.
+
+[source,lean]
+----
+(makeDecrementer 25) 20
+==> (fun amount => 25 - amount) 20
+==> 25 - 20
+==> 5
+----
+
+반면, ``makeSimplifiedWithdraw``에 단순한 값 치환을 적용하려고 하면 어떻게 될까요? 만약 ``balance``를 단순히 숫자 값 ``25``의 별칭으로 여기고 본문에 치환해 버리면, ``balance.set``이 상태를 바꾼 뒤 다시 읽는 ``balance.get``이 바뀐 값 ``5``가 아니라 옛날 값 ``25``를 돌려주는 모순이 생깁니다. 올바른 답을 얻으려면 대입이 일어나기 **전**의 ``balance``와 대입이 일어난 **후**의 ``balance``를 구분해야 하는데, 순수한 치환 모델에는 시간의 흐름에 따라 변하는 "장소"라는 개념이 없으므로 이를 표현할 수 없습니다.
+
+근본적인 원인은 치환 모델이 변수를 "값의 이름"으로만 가정한다는 데 있습니다. 그러나 대입을 도입하는 순간 변수는 단순한 값의 이름이 아니라 **값이 저장되는 장소(place)**를 가리키게 되며, 그 장소에 담긴 값은 시간에 따라 바뀔 수 있습니다. 3.2절에서는 계산 모델에서 이 "장소"의 역할을 **환경(environment)**과 가변 셀이 어떻게 수행하는지 살펴볼 것입니다.
+
+[TIP]
+====
+**Lean 4의 타입 시스템과 참조 투명성**: Scheme에서는 순수 함수와 부수 효과가 있는 프로시저가 겉모습과 타입 면에서 구분되지 않지만, Lean 4에서는 ``makeDecrementer : Int → Int → Int``와 ``makeSimplifiedWithdraw : Int → IO (Int → IO Int)``처럼 **타입 시그니처 자체가 순수성과 가변 효과를 엄격히 분리**합니다. 따라서 순수 함수 영역에서는 치환 모델과 수학적 증명이 영원히 보존되며, ``IO`` 내부에서만 상태와 시간에 대한 주의가 필요합니다.
+====
+
+===== 동일성과 변화
+
+여기서 드러나는 문제는 단순히 특정 계산 모델이 깨진다는 차원을 넘어 훨씬 더 근본적입니다. 계산 모델에 변화를 도입하는 순간, 이전에는 자명하던 개념들이 모호해집니다. 두 대상이 "같다(the same)"는 개념을 생각해 봅시다.
+
+``makeDecrementer``를 같은 인수로 두 번 호출해 두 함수를 만들었다고 합시다.
+
+[source,lean]
+----
+def d1 := makeDecrementer 25
+def d2 := makeDecrementer 25
+----
+
+``d1``과 ``d2``는 같은가요? 그렇다고 대답해도 전혀 무리가 없습니다. 두 함수의 계산 행동이 완전히 같아서, 어떤 계산에서든 ``d1`` 대신 ``d2``를 치환해도 결과가 결코 바뀌지 않기 때문입니다.
+
+이제 ``makeSimplifiedWithdraw``를 두 번 호출하는 경우와 비교해 봅시다.
+
+[source,lean]
+----
+def demoIdentity : IO Unit := do
+  let w1 ← makeSimplifiedWithdraw 25
+  let w2 ← makeSimplifiedWithdraw 25
+  IO.println (← w1 20)  -- 5
+  IO.println (← w1 20)  -- -15
+  IO.println (← w2 20)  -- 5
+----
+
+``w1``과 ``w2``는 같은가요? 결코 그렇지 않습니다. 두 객체는 똑같은 식 ``makeSimplifiedWithdraw 25``를 실행해 만들어졌지만, ``w1``을 호출하는 것과 ``w2``를 호출하는 것은 서로 다른 효과를 냅니다. 따라서 어떤 프로그램에서 ``w1``을 ``w2``로 마음대로 치환할 수 없습니다.
+
+식 안에서 "같은 것은 같은 것으로 치환해도 전체 식의 값이 변하지 않는다"는 성질을 만족하는 언어를 **참조 투명(referentially transparent)**하다고 합니다. 부수 효과와 대입을 허용하는 영역에서는 참조 투명성이 깨지며, 그 결과 동등한 식을 치환해 프로그램을 단순화하거나 추론하기가 극도로 어려워집니다.
+
+참조 투명성을 포기하면, 두 계산 객체가 "같다"는 뜻을 형식적으로 정의하기조차 까다로워집니다. 사실 우리가 현실 세계에서 말하는 "동일성" 역시 간단치 않습니다. 겉보기에 똑같은 두 객체가 실제로 "같은 하나"인지 확인하는 유일한 방법은 한쪽을 변경했을 때 다른 쪽도 함께 변하는지 관찰하는 것입니다. 반대로 어떤 객체가 "변했다"는 사실을 알려면 "같은" 객체를 두 시점에 관찰해 성질이 달라졌는지 확인해야 합니다. 즉, "동일성"에 대한 선험적 개념 없이는 "변화"를 판별할 수 없고, "변화"의 효과를 관찰하지 않고는 "동일성"을 판별할 수 없는 순환에 빠집니다.
+
+실제 프로그래밍에서 이 문제가 어떻게 나타나는지 봅시다. 피터(Peter)와 폴(Paul)이 100달러가 든 은행 계좌를 가지고 있다고 합시다. 이를 다음과 같이 모델링하는 것과
+
+[source,lean]
+----
+let peterAcc ← makeAccount 100
+let paulAcc  ← makeAccount 100
+----
+
+다음과 같이 모델링하는 것 사이에는 엄청난 차이가 있습니다.
+
+[source,lean]
+----
+let peterAcc ← makeAccount 100
+let paulAcc  := peterAcc
+----
+
+첫 번째 상황에서는 두 계좌가 완전히 별개입니다. 피터의 거래는 폴의 계좌에 영향을 주지 않습니다. 그러나 두 번째 상황에서는 ``paulAcc``가 ``peterAcc``와 **똑같은 객체**를 가리킵니다. 사실상 피터와 폴이 공동 계좌를 쓰는 셈이며, 피터가 ``peterAcc``에서 돈을 인출하면 폴이 ``paulAcc``에서 보는 잔액도 줄어듭니다. 하나의 계산 객체에 두 개의 서로 다른 이름(``peterAcc``와 ``paulAcc``)이 붙어 있는 이 현상을 **별칭(aliasing)**이라고 합니다.footnote:[하나의 계산 객체가 여러 이름으로 접근되는 현상을 __별칭(aliasing)__이라 합니다. 3.3절에서는 서로 다른 복합 데이터 구조가 내부 부품을 공유하는 훨씬 복잡한 별칭 사례를 보게 됩니다. 어떤 객체를 변경할 때 그 별칭을 통해 "다른" 객체까지 덩달아 바뀌어 버리는 **부수 효과 버그(side-effect bugs)**는 찾고 분석하기가 매우 어렵습니다.] ``paulAcc``의 잔액이 어디서 바뀔 수 있는지 추적하려면 ``paulAcc``뿐만 아니라 ``peterAcc``를 변경하는 모든 코드까지 함께 찾아야 합니다.
+
+만약 데이터를 결코 수정하지 않는다면, 복합 데이터 객체는 단순히 그 구성 요소들의 총합으로 완전히 규정됩니다. 예를 들어 유리수는 분자와 분모만으로 결정됩니다. 그러나 변화가 존재하는 세계에서는 복합 데이터 객체가 구성 요소의 값과는 별개인 고유한 **정체성(identity)**을 갖습니다. 은행 계좌는 인출로 잔액이 바뀌어도 여전히 "같은" 계좌이며, 반대로 잔액이 똑같은 두 계좌가 서로 "다른" 계좌일 수도 있습니다.
+
+===== 명령형 프로그래밍의 함정
+
+함수형 프로그래밍과 대조적으로, 대입을 광범위하게 사용하는 프로그래밍 스타일을 **명령형 프로그래밍(imperative programming)**이라고 합니다. 명령형 프로그램은 계산 모델을 복잡하게 만들 뿐만 아니라, 함수형 프로그램에서는 애초에 발생할 수 없는 미묘한 버그에 취약합니다. 1.2.1절의 반복적 팩토리얼 함수를 떠올려 봅시다.
+
+[source,lean]
+----
+def factorial (n : Nat) : Nat :=
+  let rec iter (product counter : Nat) : Nat :=
+    if counter > n then
+      product
+    else
+      iter (counter * product) (counter + 1)
+  iter 1 1
+----
+
+이 함수를 Lean 4의 ``do`` 블록과 지역 가변 변수 ``let mut``을 사용해 명령형 스타일로 고쳐 쓸 수 있습니다.
+
+[source,lean]
+----
+def factorialImperative (n : Nat) : Nat := Id.run do
+  let mut product := 1
+  let mut counter := 1
+  while counter <= n do
+    product := counter * product
+    counter := counter + 1
+  return product
+----
+
+결과는 같지만, 여기에는 교묘한 함정이 숨어 있습니다. 두 대입문의 순서를 어떻게 정해야 할까요? 위 코드는 다행히 올바르게 동작하지만, 두 줄의 순서만 뒤바꾸면 전혀 엉뚱한 답이 나옵니다.
+
+[source,lean]
+----
+    counter := counter + 1
+    product := counter * product   -- 잘못된 결과!
+----
+
+일반적으로 대입을 사용하는 프로그래밍에서는 매 문장이 변경된 변수의 올바른 시점의 값을 참조하도록 **대입의 상대적 순서**를 세심하게 신경 써야 합니다. 순수 함수형 프로그램에서는 애초에 이런 문제가 생기지 않습니다.footnote:[그럼에도 입문 프로그래밍 교육이 여전히 명령형 스타일 위주로 이루어지는 것은 아이러니합니다. 1960~70년대에 함수 호출이 대입보다 본질적으로 느릴 것이라는 믿음의 잔재일 수도 있고, 단계별 대입이 초보자에게 시각화하기 쉽다는 생각 때문일 수도 있습니다. 이유가 무엇이든, 이로 인해 초보자들은 핵심 아이디어보다 "이 변수를 저 변수보다 먼저 바꿀까, 나중에 바꿀까"라는 부차적 고민에 시달리곤 합니다.]
+
+여러 프로세스가 동시에 실행되는 동시성(concurrency) 응용에서는 명령형 프로그램의 복잡성이 한층 더 심각해집니다. 이 주제는 3.4절에서 자세히 다룰 것입니다. 그 전에 먼저 대입을 포함한 식의 계산 모델을 확립하고(3.2절), 국소 상태 객체를 활용한 시뮬레이션과 가변 데이터 구조를 탐구하겠습니다(3.3절).
+
+===== 연습문제 3.7
+
+연습문제 3.3에서 만든 비밀번호 보호 계좌를 바탕으로, 공동 계좌(joint account)를 개설하는 함수 ``makeJoint``를 작성하십시오. ``makeJoint``는 세 인수를 받습니다. 첫째는 기존 비밀번호 보호 계좌, 둘째는 그 계좌의 기존 비밀번호, 셋째는 공동 소유자가 사용할 새 비밀번호입니다. 기존 비밀번호가 일치할 때만 새 비밀번호로 원래 계좌에 접근할 수 있는 추가 인터페이스를 반환해야 합니다. 예를 들어 ``peterAcc``의 비밀번호가 ``"open-sesame"``이라면,
+
+[source,lean]
+----
+-- let paulAcc ← makeJoint peterAcc "open-sesame" "rosebud"
+----
+
+이후 ``paulAcc``와 비밀번호 ``"rosebud"``를 사용해 ``peterAcc``와 동일한 잔액에 입출금할 수 있어야 합니다. 필요하다면 연습문제 3.3의 구현을 확장해도 좋습니다.
+
+===== 연습문제 3.8
+
+순수 함수형 식에서는 ``f 0 + f 1``의 두 피연산자를 왼쪽에서 오른쪽으로 평가하든 오른쪽에서 왼쪽으로 평가하든 결과가 같습니다. 그러나 대입(가변 상태)이 개입하면 **인수 평가 순서**에 따라 결과가 달라집니다. 국소 상태를 가진 ``makeF : IO (Int → IO Int)``를 정의하여, ``let f ← makeF``로 얻은 ``f``에 대해
+
+- 왼쪽에서 오른쪽으로 평가한 ``do let a ← f 0; let b ← f 1; return a + b``는 ``0``을 반환하고,
+- 오른쪽에서 왼쪽으로 평가한 ``do let b ← f 1; let a ← f 0; return a + b``는 ``1``을 반환하도록 만드십시오.

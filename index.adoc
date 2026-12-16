@@ -1,0 +1,123 @@
+= 컴퓨터 프로그램의 구조와 해석 (Lean 4 판): Structure and Interpretation of Computer Programs in Lean 4
+Harold Abelson, Gerald Jay Sussman, Julie Sussman (원저) · Lean 4 한국어 번안
+:doctype: book
+:encoding: utf-8
+:lang: ko
+:stem: latexmath
+:imagesdir: images
+:icons: font
+:toc: left
+:toclevels: 3
+:toc-title: 목차
+:sectnums:
+:sectnumlevels: 3
+:sectanchors:
+:sectlinks:
+:chapter-signifier!:
+:appendix-caption: 부록
+:figure-caption: 그림
+:table-caption: 표
+:listing-caption: 코드
+:example-caption: 예제
+:note-caption: 참고
+:tip-caption: 팁
+:important-caption: 중요
+:warning-caption: 주의
+:caution-caption: 경고
+:xrefstyle: short
+:source-highlighter: rouge
+
+// ============================================================================
+// 앞부분 (Front Matter)
+// ============================================================================
+
+include::00-preface.adoc[]
+
+// ============================================================================
+// 1장: 프로시저로 추상화하기
+// ============================================================================
+
+[[ch-01]]
+== 프로시저로 추상화하기
+
+include::01-0-intro.adoc[]
+
+include::01-1-elements-of-programming.adoc[]
+
+include::01-2-procedures-and-processes.adoc[]
+
+include::01-3-higher-order-procedures.adoc[]
+
+// ============================================================================
+// 2장: 데이터로 추상화하기
+// ============================================================================
+
+[[ch-02]]
+== 데이터로 추상화하기
+
+include::02-0-intro.adoc[]
+
+include::02-1-data-abstraction.adoc[]
+
+include::02-2-hierarchical-data.adoc[]
+
+include::02-3-symbolic-data.adoc[]
+
+include::02-4-multiple-representations.adoc[]
+
+include::02-5-generic-operations.adoc[]
+
+// ============================================================================
+// 3장: 모듈성, 객체, 그리고 상태
+// ============================================================================
+
+[[ch-03]]
+== 모듈성, 객체, 그리고 상태
+
+include::03-0-intro.adoc[]
+
+include::03-1-assignment-and-local-state.adoc[]
+
+include::03-2-environment-model.adoc[]
+
+include::03-3-mutable-data.adoc[]
+
+include::03-4-concurrency.adoc[]
+
+include::03-5-streams.adoc[]
+
+// ============================================================================
+// 4장: 메타언어적 추상화
+// ============================================================================
+
+[[ch-04]]
+== 메타언어적 추상화
+
+include::04-0-intro.adoc[]
+
+include::04-1-metacircular-evaluator.adoc[]
+
+include::04-2-lazy-evaluation.adoc[]
+
+include::04-3-nondeterministic-computing.adoc[]
+
+include::04-4-logic-programming.adoc[]
+
+// ============================================================================
+// 5장: 레지스터 머신으로 계산하기
+// ============================================================================
+
+[[ch-05]]
+== 레지스터 머신으로 계산하기
+
+include::05-0-intro.adoc[]
+
+include::05-1-designing-register-machines.adoc[]
+
+include::05-2-register-machine-simulator.adoc[]
+
+include::05-3-storage-allocation-and-gc.adoc[]
+
+include::05-4-explicit-control-evaluator.adoc[]
+
+include::05-5-compilation.adoc[]

@@ -1,0 +1,592 @@
+[[sec-1-3]]
+=== 고차 프로시저로 추상화 구성하기
+
+지금까지 우리는 프로시저가 사실상 특정 수와 무관하게 수에 대한 복합 연산을 기술하는 추상화임을 보았습니다. 예를 들어
+
+[source,lean]
+----
+def cube (x : Nat) : Nat := x * x * x
+----
+
+라고 정의할 때, 우리는 특정한 한 수의 세제곱이 아니라 임의의 수의 세제곱을 구하는 방법을 표현합니다. 강력한 프로그래밍 언어에 우리가 요구해야 할 핵심 능력 중 하나는 공통된 패턴에 이름을 붙여 추상화를 만들고 그 추상화를 직접 다루는 능력입니다.
+
+그러나 수치 처리에서조차 프로시저의 매개변수가 수로만 제한된다면 추상화 능력은 심각하게 제약됩니다. 같은 프로그래밍 패턴이 여러 다른 프로시저와 함께 반복되는 경우가 많기 때문입니다. 이러한 패턴을 하나의 개념으로 표현하려면 프로시저를 인자로 받거나 프로시저를 값으로 반환하는 프로시저를 구성할 수 있어야 합니다. 이처럼 프로시저를 조작하는 프로시저를 **고차 프로시저(__higher-order procedures__)**(또는 **고차 함수**)라 부릅니다. 이 절에서는 고차 프로시저가 어떻게 언어의 표현력을 비약적으로 넓히는 강력한 추상화 메커니즘이 되는지 살펴보겠습니다.
+
+==== 인자로서의 프로시저(Procedures as Arguments)
+
+다음 세 프로시저를 살펴봅시다. 첫 번째는 ``a``부터 ``b``까지 정수의 합을 계산합니다.
+
+[source,lean]
+----
+partial def sumIntegers (a b : Nat) : Nat :=
+  if a > b then 0
+  else a + sumIntegers (a + 1) b
+----
+
+두 번째는 주어진 범위 정수의 세제곱의 합을 계산합니다.
+
+[source,lean]
+----
+partial def sumCubes (a b : Nat) : Nat :=
+  if a > b then 0
+  else cube a + sumCubes (a + 1) b
+----
+
+세 번째는 다음 급수의 부분합을 계산합니다. 이 급수는 (매우 느리게) latexmath:[\pi / 8]에 수렴합니다.footnote:[이 급수는 라이프니츠(Leibniz)의 급수 latexmath:[\frac{\pi}{4} = 1 - \frac{1}{3} + \frac{1}{5} - \frac{1}{7} + \cdots]과 동치입니다. 3.5.3절에서는 이 급수의 수렴을 극적으로 가속하는 수치 기법을 다루게 됩니다.]
+
+[stem]
+++++
+\frac{1}{1 \cdot 3} + \frac{1}{5 \cdot 7} + \frac{1}{9 \cdot 11} + \cdots
+++++
+
+[source,lean]
+----
+partial def piSum (a b : Float) : Float :=
+  if a > b then 0.0
+  else (1.0 / (a * (a + 2.0))) + piSum (a + 4.0) b
+----
+
+이 세 프로시저는 명백히 같은 기반 패턴을 공유합니다. 다른 점은 오직 프로시저의 이름, 더할 항을 계산하는 함수, 그리고 다음 ``a`` 값을 구하는 함수뿐입니다. 수학자들은 오래전에 이러한 **급수의 합(__summation of a series__)** 추상화를 식별하고 시그마 표기법(__sigma notation__)을 고안했습니다.
+
+[stem]
+++++
+\sum_{n = a}^{b} f(n) = f(a) + \cdots + f(b)
+++++
+
+마찬가지로 우리도 특정한 합을 계산하는 프로시저가 아니라 **합산 그 자체의 개념**을 표현하는 고차 프로시저 ``sum``을 작성할 수 있습니다. 공통 틀에서 달라지는 "빈칸"을 함수 타입의 형식 매개변수 ``term``과 ``next``로 바꾸면 됩니다.
+
+[source,lean]
+----
+partial def sumNat (term : Nat → Nat) (a : Nat)
+    (next : Nat → Nat) (b : Nat) : Nat :=
+  if a > b then 0
+  else term a + sumNat term (next a) next b
+----
+
+여기서 ``term : Nat → Nat``과 ``next : Nat → Nat``은 자연수를 받아 자연수를 반환하는 함수 타입을 뜻합니다. 이제 ``sumNat``을 사용해 ``sumCubes``와 ``sumIntegers``를 간결하게 정의할 수 있습니다.
+
+[source,lean]
+----
+def inc (n : Nat) : Nat := n + 1
+def identity (x : Nat) : Nat := x
+
+def sumCubes' (a b : Nat) : Nat :=
+  sumNat cube a inc b
+
+def sumIntegers' (a b : Nat) : Nat :=
+  sumNat identity a inc b
+
+#eval sumCubes' 1 10
+-- 3025
+
+#eval sumIntegers' 1 10
+-- 55
+----
+
+실수 합산에서도 같은 패턴으로 ``sumF``를 정의하면 ``piSum``을 표현할 수 있습니다(2.5절에서는 Lean 4의 타입 클래스를 이용해 ``sumNat``과 ``sumF``를 하나의 다형적 ``sum``으로 통합하는 방법도 보게 됩니다).
+
+[source,lean]
+----
+partial def sumF (term : Float → Float) (a : Float)
+    (next : Float → Float) (b : Float) : Float :=
+  if a > b then 0.0
+  else term a + sumF term (next a) next b
+
+def piSum' (a b : Float) : Float :=
+  sumF piTerm a piNext b
+where
+  piTerm (x : Float) : Float := 1.0 / (x * (x + 2.0))
+  piNext (x : Float) : Float := x + 4.0
+
+#eval 8.0 * piSum' 1.0 1000.0
+-- 3.139593
+----
+
+일단 ``sumF``를 갖추고 나면 이를 재료로 더 높은 수준의 개념을 구성할 수 있습니다. 예를 들어 함수 latexmath:[f]의 latexmath:[a]부터 latexmath:[b]까지의 정적분은 작은 latexmath:[dx]에 대해 다음 공식으로 수치 근사할 수 있습니다.
+
+[stem]
+++++
+\int_a^b f = \left[ f\left(a + \frac{dx}{2}\right) + f\left(a + dx + \frac{dx}{2}\right) + f\left(a + 2dx + \frac{dx}{2}\right) + \cdots \right] dx
+++++
+
+이를 Lean 4 프로시저로 직접 표현하면 다음과 같습니다.
+
+[source,lean]
+----
+def integral (f : Float → Float) (a b dx : Float) : Float :=
+  sumF f (a + dx / 2.0) addDx b * dx
+where
+  addDx (x : Float) : Float := x + dx
+
+#eval integral cubeF 0.0 1.0 0.01
+-- 0.249988
+
+#eval integral cubeF 0.0 1.0 0.001
+-- 0.250000
+----
+
+(0과 1 사이에서 ``cubeF``의 정확한 정적분 값은 latexmath:[1/4 = 0.25]입니다.)
+
+[.exercise]
+===== 연습문제 1.29
+
+**심슨의 공식(__Simpson's Rule__)**은 위 방법보다 더 정확한 수치 적분법입니다. 짝수 latexmath:[n]에 대해 latexmath:[h = (b - a)/n], latexmath:[y_k = f(a + kh)]라 둘 때 정적분은 다음과 같이 근사됩니다.
+
+[stem]
+++++
+\frac{h}{3} \left[ y_0 + 4y_1 + 2y_2 + 4y_3 + 2y_4 + \cdots + 2y_{n-2} + 4y_{n-1} + y_n \right]
+++++
+
+``f``, ``a``, ``b``, ``n``을 인자로 받아 심슨의 공식으로 적분값을 계산하는 Lean 4 프로시저를 작성하고, latexmath:[n = 100]과 latexmath:[n = 1000]으로 ``cubeF``를 latexmath:[[0, 1\]]에서 적분해 위 ``integral``의 결과와 비교해 보세요.
+
+[.exercise]
+===== 연습문제 1.30
+
+위의 ``sumNat`` 프로시저는 선형 재귀를 생성합니다. 이를 반복적 프로세스로 수행하도록 아래 빈칸(``sorry``)을 채워 보세요.
+
+[source,lean]
+----
+partial def sumIter (term : Nat → Nat) (a : Nat)
+    (next : Nat → Nat) (b : Nat) : Nat :=
+  iter sorry sorry
+where
+  iter (a result : Nat) : Nat :=
+    if sorry then
+      sorry
+    else
+      iter sorry sorry
+----
+
+[.exercise]
+===== 연습문제 1.31
+
+a. ``sum``과 유사하게 주어진 범위의 함수값들을 모두 곱하는 고차 프로시저 ``product``를 작성하세요. ``product``를 이용해 ``factorial``을 정의하고, 월리스(John Wallis)의 공식
++
+[stem]
+++++
+\frac{\pi}{4} = \frac{2 \cdot 4 \cdot 4 \cdot 6 \cdot 6 \cdot 8 \cdots}{3 \cdot 3 \cdot 5 \cdot 5 \cdot 7 \cdot 7 \cdots}
+++++
++
+을 이용해 latexmath:[\pi]의 근삿값을 계산해 보세요.
+
+b. 작성한 ``product``가 재귀적이라면 반복적 버전을, 반복적이라면 재귀적 버전을 추가로 작성하세요.
+
+[.exercise]
+===== 연습문제 1.32
+
+a. ``sum``과 ``product``는 모두 더 일반적인 ``accumulate`` 추상화의 특수한 경우입니다.
++
+[source,lean]
+----
+partial def accumulate (combiner : Float → Float → Float)
+    (nullValue : Float) (term : Float → Float) (a : Float)
+    (next : Float → Float) (b : Float) : Float := ...
+----
++
+``accumulate``를 구현하고, ``sum``과 ``product``를 ``accumulate`` 호출로 정의해 보세요.
+
+b. ``accumulate``의 재귀 버전과 반복 버전을 모두 작성하세요.
+
+[.exercise]
+===== 연습문제 1.33
+
+``accumulate``에 조건을 만족하는 항만 결합하는 **필터(__filter__)** 술어 ``pred``를 추가한 ``filteredAccumulate``를 작성하세요. 이를 사용해 다음 두 값을 표현해 보세요.
+
+a. 구간 latexmath:[[a, b\]]에 있는 소수들의 제곱의 합(1.2.6절의 ``isPrime`` 활용)
+b. latexmath:[n]보다 작으면서 latexmath:[n]과 서로소(latexmath:[\mathrm{GCD}(i, n) = 1])인 모든 양의 정수 latexmath:[i]의 곱
+
+==== ``fun``(람다)으로 프로시저 구성하기(Constructing Procedures Using ``fun``)
+
+1.3.1절에서 ``sumF``를 쓸 때 ``piTerm``이나 ``piNext`` 같은 사소한 보조 프로시저를 일일이 이름으로 정의해야 하는 것은 꽤 번거로웠습니다. 그 대신 "입력을 4 증가시키는 프로시저"나 "입력을 latexmath:[x(x + 2)]의 역수로 보내는 프로시저"를 그 자리에서 바로 만들어 넘길 수 있다면 훨씬 편리할 것입니다.
+
+Lean 4에서는 익명 함수(람다 식)를 만드는 ``fun`` 키워드(수학 기호 ``λ``도 동일하게 사용할 수 있습니다)를 제공합니다.
+
+[source,lean]
+----
+fun x => x + 4
+fun x => 1.0 / (x * (x + 2.0))
+----
+
+이제 보조 프로시저 없이 ``piSum``과 ``integral``을 한층 깔끔하게 작성할 수 있습니다.
+
+[source,lean]
+----
+def piSumLambda (a b : Float) : Float :=
+  sumF (fun x => 1.0 / (x * (x + 2.0)))
+       a
+       (fun x => x + 4.0)
+       b
+
+def integralLambda (f : Float → Float) (a b dx : Float) : Float :=
+  sumF f (a + dx / 2.0) (fun x => x + dx) b * dx
+----
+
+일반적으로 ``fun``은 프로시저에 이름을 붙이지 않는다는 점만 빼면 ``def``와 똑같이 프로시저를 생성합니다.
+
+[source,lean]
+----
+fun <형식 매개변수들> => <본문>
+----
+
+실제로 다음 두 정의는 완전히 동등합니다.
+
+[source,lean]
+----
+def plus4 (x : Nat) : Nat := x + 4
+def plus4' : Nat → Nat := fun x => x + 4
+----
+
+``fun`` 식은 프로시저를 값으로 가지므로, 일반 함수 이름이 올 수 있는 어느 위치에나 놓을 수 있습니다. 심지어 즉석에서 인자를 적용할 수도 있습니다.
+
+[source,lean]
+----
+#eval (fun x y z => x + y + square z) 1 2 3
+-- 12
+----
+
+===== ``let``으로 지역 변수 만들기(Using ``let`` to create local variables)
+
+프로시저 본문 안에서는 형식 매개변수 외에도 중간 계산 결과에 지역 이름을 붙이고 싶을 때가 많습니다. 예를 들어 다음 함수를 계산한다고 합시다.
+
+[stem]
+++++
+f(x, y) = x(1 + xy)^2 + y(1 - y) + (1 + xy)(1 - y)
+++++
+
+이를 중간 변수 latexmath:[a]와 latexmath:[b]로 나타내면 훨씬 간명해집니다.
+
+[stem]
+++++
+\begin{aligned}
+a &= 1 + xy \\
+b &= 1 - y \\
+f(x, y) &= xa^2 + yb + ab
+\end{aligned}
+++++
+
+이를 보조 프로시저나 익명 ``fun``으로 작성할 수도 있지만,
+
+[source,lean]
+----
+def fHelper (x y : Int) : Int :=
+  (fun a b => x * (a * a) + y * b + a * b)
+    (1 + x * y)
+    (1 - y)
+----
+
+Lean 4에서는 이처럼 지역 변수를 도입하는 데 ``let`` 식을 사용하는 것이 훨씬 자연스럽습니다.
+
+[source,lean]
+----
+def fLet (x y : Int) : Int :=
+  let a := 1 + x * y
+  let b := 1 - y
+  x * (a * a) + y * b + a * b
+----
+
+``let``으로 속박된 변수의 유효 범위는 그 아래 본문으로 한정됩니다. 예를 들어 바깥에 ``x = 5``가 있더라도 ``let x := 3`` 안쪽에서는 ``x``가 ``3``을 가리키며 바깥의 ``x``에는 영향을 주지 않습니다.
+
+[source,lean]
+----
+def letScopeDemo : Nat :=
+  let x := 5
+  (let x := 3; x + x * 10) + x
+
+#eval letScopeDemo
+-- 38
+----
+
+한 가지 알아 둘 점은 Scheme의 ``let``과 달리 Lean 4의 ``let``은 위에서 아래로 순차적으로 속박(Scheme의 ``let*``과 동일)된다는 것입니다. 따라서 앞선 ``let``에서 정의한 지역 변수를 바로 다음 ``let`` 식에서 자연스럽게 참조할 수 있습니다.
+
+[.exercise]
+===== 연습문제 1.34
+
+다음과 같이 고차 프로시저 ``applyTo2``를 정의했다고 합시다.
+
+[source,lean]
+----
+def applyTo2 (g : Nat → Nat) : Nat :=
+  g 2
+
+#eval applyTo2 square
+-- 4
+
+#eval applyTo2 (fun z => z * (z + 1))
+-- 6
+----
+
+만약 (짓궂게도) ``applyTo2 applyTo2``를 평가하려 하면 어떤 일이 벌어질까요? 동적 타입 언어(Scheme)에서 벌어지는 런타임 오류와 비교하여, 정적 타입 언어인 Lean 4가 이를 어느 시점에 어떤 이유로 거부하는지 설명하세요.
+
+==== 일반적 방법으로서의 프로시저(Procedures as General Methods)
+
+고차 프로시저를 이용하면 특정 함수에 얽매이지 않는 **일반적인 계산 방법**을 프로시저로 직접 표현할 수 있습니다. 여기서는 두 가지 정교한 예 — 방정식의 근을 찾는 반구간법과 함수의 고정점을 찾는 방법 — 를 살펴보겠습니다.
+
+===== 반구간법으로 방정식의 근 찾기(Finding roots of equations by the half-interval method)
+
+**반구간법(__half-interval method__, 이분법)**은 연속함수 latexmath:[f]에 대해 방정식 latexmath:[f(x) = 0]의 근을 찾는 단순하면서도 강력한 기법입니다. latexmath:[f(a) < 0 < f(b)]인 두 점 latexmath:[a, b]가 주어지면, latexmath:[a]와 latexmath:[b] 사이에 반드시 근이 존재합니다. 중점 latexmath:[x = (a + b)/2]에서 latexmath:[f(x)]를 계산해 양수이면 구간을 latexmath:[[a, x\]]로, 음수이면 latexmath:[[x, b\]]로 절반씩 좁혀 나갑니다. 매 단계마다 불확실성 구간의 길이가 반으로 줄어들므로 단계 수는 latexmath:[\Theta(\log(L/T))]로 증가합니다(여기서 latexmath:[L]은 초기 구간 길이, latexmath:[T]는 허용 오차입니다).
+
+Lean 4에서는 두 끝점의 부호가 같아 반구간법을 적용할 수 없는 오류 상황을 안전하게 표현하기 위해 표준 타입 ``Except String Float``(성공 시 ``.ok 값``, 실패 시 ``.error 메시지``)를 반환할 수 있습니다.
+
+[source,lean]
+----
+def closeEnough (x y : Float) : Bool :=
+  absF (x - y) < 0.001
+
+partial def search (f : Float → Float) (negPoint posPoint : Float) : Float :=
+  let midpoint := average negPoint posPoint
+  if closeEnough negPoint posPoint then
+    midpoint
+  else
+    let testValue := f midpoint
+    if testValue > 0.0 then
+      search f negPoint midpoint
+    else if testValue < 0.0 then
+      search f midpoint posPoint
+    else
+      midpoint
+
+def halfIntervalMethod (f : Float → Float) (a b : Float) : Except String Float :=
+  let aVal := f a
+  let bVal := f b
+  if aVal < 0.0 && bVal > 0.0 then
+    .ok (search f a b)
+  else if bVal < 0.0 && aVal > 0.0 then
+    .ok (search f b a)
+  else
+    .error s!"Values are not of opposite sign: {a}, {b}"
+----
+
+이를 이용해 2와 4 사이에서 latexmath:[\sin x = 0]의 근(latexmath:[\pi])과 1과 2 사이에서 latexmath:[x^3 - 2x - 3 = 0]의 근을 근사해 볼 수 있습니다.
+
+[source,lean]
+----
+#eval halfIntervalMethod Float.sin 2.0 4.0
+-- Except.ok 3.141113
+
+#eval halfIntervalMethod (fun x => x * x * x - 2.0 * x - 3.0) 1.0 2.0
+-- Except.ok 1.893066
+----
+
+===== 함수의 고정점 찾기(Finding fixed points of functions)
+
+수 latexmath:[x]가 방정식 latexmath:[f(x) = x]를 만족할 때 latexmath:[x]를 함수 latexmath:[f]의 **고정점(__fixed point__)**이라 부릅니다. 어떤 함수들은 초기 추측값에서 시작해 latexmath:[f]를 반복 적용하는 것만으로 고정점을 찾을 수 있습니다.
+
+[stem]
+++++
+f(x), \; f(f(x)), \; f(f(f(x))), \; \dots
+++++
+
+연속된 두 값의 차이가 허용 오차 ``tolerance``보다 작아질 때까지 반복하는 ``fixedPoint`` 프로시저를 Lean 4로 작성하면 다음과 같습니다.
+
+[source,lean]
+----
+def tolerance : Float := 0.00001
+
+partial def fixedPoint (f : Float → Float) (firstGuess : Float) : Float :=
+  tryGuess firstGuess
+where
+  isCloseEnough (v1 v2 : Float) : Bool :=
+    absF (v1 - v2) < tolerance
+  tryGuess (guess : Float) : Float :=
+    let next := f guess
+    if isCloseEnough guess next then next
+    else tryGuess next
+
+#eval fixedPoint Float.cos 1.0
+-- 0.739082
+
+#eval fixedPoint (fun y => Float.sin y + Float.cos y) 1.0
+-- 1.258732
+----
+
+1.1.7절의 제곱근 계산도 고정점 탐색으로 정식화할 수 있습니다. latexmath:[y^2 = x]는 latexmath:[y = x / y]와 동치이므로 함수 latexmath:[y \mapsto x / y]의 고정점을 찾으면 될 것 같습니다. 그러나 초기 추측값 latexmath:[y_1]에 대해 다음 값은 latexmath:[y_2 = x / y_1], 그다음 값은 latexmath:[y_3 = x / (x / y_1) = y_1]이 되어 두 값 사이를 무한히 진동하며 수렴하지 않습니다.
+
+이러한 진동을 제어하는 방법은 latexmath:[y]와 latexmath:[x / y]의 평균을 취해 다음 추측값이 너무 크게 튀지 않도록 완화하는 것입니다. 즉, latexmath:[y \mapsto \frac{1}{2}(y + x/y)]의 고정점을 찾습니다.
+
+[source,lean]
+----
+def sqrtFixedPoint (x : Float) : Float :=
+  fixedPoint (fun y => average y (x / y)) 1.0
+----
+
+이처럼 연속된 근삿값들의 평균을 취해 수렴을 돕는 기법을 **평균 감쇠(__average damping__)**라 부릅니다. 정의를 풀어 보면 이 프로시저가 생성하는 근삿값 수열은 1.1.7절의 원래 ``sqrt``와 완전히 동일합니다.
+
+[.exercise]
+===== 연습문제 1.35
+
+황금비 latexmath:[\varphi]가 변환 latexmath:[x \mapsto 1 + 1/x]의 고정점임을 보이고, ``fixedPoint``를 사용해 latexmath:[\varphi]를 계산해 보세요.
+
+[.exercise]
+===== 연습문제 1.36
+
+``fixedPoint``가 생성하는 근삿값 수열을 ``IO.println``으로 출력하도록 수정한 뒤, 변환 latexmath:[x \mapsto \ln(1000) / \ln(x)]의 고정점을 찾아 방정식 latexmath:[x^x = 1000]의 해를 구해 보세요(Lean 4에서는 ``Float.log``를 사용합니다). 평균 감쇠를 적용했을 때와 적용하지 않았을 때의 단계 수를 비교해 보세요.
+
+[.exercise]
+===== 연습문제 1.37
+
+a. 다음과 같은 형태의 식을 무한 **연분수(__continued fraction__)**라 합니다.
++
+[stem]
+++++
+f = \frac{N_1}{D_1 + \dfrac{N_2}{D_2 + \dfrac{N_3}{D_3 + \cdots}}}
+++++
++
+이를 latexmath:[k]번째 항에서 끊은 유한 연분수를 계산하는 프로시저 ``contFrac (n d : Nat → Float) (k : Nat) : Float``를 작성하세요. 모든 latexmath:[N_i = D_i = 1.0]일 때 값이 latexmath:[1/\varphi]에 수렴함을 확인하고, 소수점 넷째 자리까지 정확하려면 latexmath:[k]가 얼마나 커야 하는지 구해 보세요.
+
+b. ``contFrac``의 재귀적 버전과 반복적 버전을 모두 작성하세요.
+
+[.exercise]
+===== 연습문제 1.38
+
+오일러(Leonhard Euler)의 연분수 전개에서 latexmath:[e - 2]는 모든 latexmath:[N_i = 1]이고 latexmath:[D_i]가 차례로 latexmath:[1, 2, 1, 1, 4, 1, 1, 6, 1, 1, 8, \dots]인 연분수로 표현됩니다. 연습문제 1.37의 ``contFrac``를 이용해 자연상수 latexmath:[e]를 근사해 보세요.
+
+[.exercise]
+===== 연습문제 1.39
+
+람베르트(J. H. Lambert)의 탄젠트 연분수 공식은 다음과 같습니다.
+
+[stem]
+++++
+\tan x = \frac{x}{1 - \dfrac{x^2}{3 - \dfrac{x^2}{5 - \cdots}}}
+++++
+
+이를 이용해 ``tanCf (x : Float) (k : Nat) : Float``를 작성하세요.
+
+==== 반환값으로서의 프로시저(Procedures as Returned Values)
+
+프로시저를 인자로 넘길 수 있는 것만으로도 언어의 표현력이 크게 높아지지만, **프로시저를 결과값으로 반환하는 프로시저**를 만들 수 있으면 한층 더 높은 수준의 추상화가 가능합니다.
+
+방금 살펴본 평균 감쇠를 그 자체로 독립된 개념으로 표현해 봅시다. 함수 ``f``를 받아 ``x``에서 ``x``와 ``f x``의 평균을 반환하는 새 함수를 돌려주는 프로시저 ``averageDamp``는 다음과 같습니다.
+
+[source,lean]
+----
+def averageDamp (f : Float → Float) : Float → Float :=
+  fun x => average x (f x)
+
+#eval (averageDamp squareF) 10.0
+-- 55.000000
+----
+
+``averageDamp``를 사용하면 제곱근과 세제곱근 프로시저의 핵심 아이디어(고정점 탐색, 평균 감쇠, 변환 함수)가 한눈에 드러나도록 재구성할 수 있습니다.
+
+[source,lean]
+----
+def sqrtDamp (x : Float) : Float :=
+  fixedPoint (averageDamp (fun y => x / y)) 1.0
+
+def cubeRoot (x : Float) : Float :=
+  fixedPoint (averageDamp (fun y => x / squareF y)) 1.0
+----
+
+===== 뉴턴 방법(Newton's method)
+
+미분 가능한 함수 latexmath:[g(x)]에 대해 방정식 latexmath:[g(x) = 0]의 해는 다음 함수 latexmath:[f(x)]의 고정점입니다.
+
+[stem]
+++++
+f(x) = x - \frac{g(x)}{Dg(x)}
+++++
+
+여기서 latexmath:[Dg(x)]는 latexmath:[g]의 도함수를 latexmath:[x]에서 평가한 값입니다. **뉴턴 방법(__Newton's method__)**은 바로 이 함수 latexmath:[f]의 고정점을 찾아 latexmath:[g(x) = 0]의 근을 구하는 기법입니다.
+
+도함수 역시 함수를 다른 함수로 변환하는 고차 연산입니다. 작은 latexmath:[dx]에 대해 도함수 latexmath:[Dg]는 다음과 같이 근사할 수 있습니다.
+
+[stem]
+++++
+Dg(x) = \frac{g(x + dx) - g(x)}{dx}
+++++
+
+이를 Lean 4 프로시저로 표현하면 다음과 같습니다.
+
+[source,lean]
+----
+def dx : Float := 0.00001
+
+def deriv (g : Float → Float) : Float → Float :=
+  fun x => (g (x + dx) - g x) / dx
+
+#eval (deriv cubeF) 5.0
+-- 75.000150
+----
+
+이제 ``deriv``를 이용해 뉴턴 변환과 일반 뉴턴 방법을 표현할 수 있으며, latexmath:[y \mapsto y^2 - x]의 근을 구하는 방식으로 제곱근을 다시 정의할 수 있습니다.
+
+[source,lean]
+----
+def newtonTransform (g : Float → Float) : Float → Float :=
+  fun x => x - g x / deriv g x
+
+def newtonsMethod (g : Float → Float) (guess : Float) : Float :=
+  fixedPoint (newtonTransform g) guess
+
+def sqrtNewton (x : Float) : Float :=
+  newtonsMethod (fun y => squareF y - x) 1.0
+----
+
+===== 추상화와 일급 프로시저(Abstractions and first-class procedures)
+
+지금까지 우리는 제곱근을 고정점으로 계산하는 두 가지 방법을 보았습니다. 두 방법 모두 어떤 함수 ``g``로 시작해 그것을 어떤 변환 ``transform``으로 바꾼 뒤 고정점을 찾습니다. 이 일반 아이디어 자체를 하나의 고차 프로시저로 추상화할 수 있습니다.
+
+[source,lean]
+----
+def fixedPointOfTransform
+    (g : Float → Float)
+    (transform : (Float → Float) → (Float → Float))
+    (guess : Float) : Float :=
+  fixedPoint (transform g) guess
+
+def sqrtV1 (x : Float) : Float :=
+  fixedPointOfTransform (fun y => x / y) averageDamp 1.0
+
+def sqrtV2 (x : Float) : Float :=
+  fixedPointOfTransform (fun y => squareF y - x) newtonTransform 1.0
+----
+
+일반적으로 프로그래밍 언어는 계산 요소를 다루는 방식에 여러 제약을 둡니다. 제약이 가장 적은 요소를 **일급(__first-class__)** 지위를 갖는다고 말합니다. 일급 요소의 "권리와 특권"은 다음과 같습니다.
+
+* 변수로 이름을 붙일 수 있습니다.
+* 프로시저의 인자로 전달할 수 있습니다.
+* 프로시저의 결과로 반환할 수 있습니다.
+* 데이터 구조에 포함할 수 있습니다.
+
+Lean 4는 함수(프로시저)에 완전한 일급 지위를 부여합니다. 더 나아가 Lean 4의 모든 다인자 함수는 본질적으로 **커링(__currying__)**되어 있어, ``Float → Float → Float``은 ``Float → (Float → Float)``과 동일합니다. 이러한 일급 함수와 정적 타입 시스템의 결합은 앞으로 2장 이후에서 데이터 추상화와 고차 조합기를 설계할 때 막강한 힘을 발휘하게 됩니다.
+
+[.exercise]
+===== 연습문제 1.40
+
+``newtonsMethod (cubic a b c) 1.0`` 형태로 호출하여 삼차방정식 latexmath:[x^3 + ax^2 + bx + c = 0]의 근을 근사할 수 있도록 프로시저 ``cubic (a b c : Float) : Float → Float``를 정의하세요.
+
+[.exercise]
+===== 연습문제 1.41
+
+인자가 하나인 프로시저를 받아 그 프로시저를 두 번 적용하는 프로시저를 반환하는 다형적 고차 프로시저 ``double {α : Type} (f : α → α) : α → α``를 정의하세요. ``inc``가 1을 더하는 함수일 때 다음 식의 값은 무엇인가요?
+
+[source,lean]
+----
+#eval (double (double double) inc) 5
+----
+
+[.exercise]
+===== 연습문제 1.42
+
+두 일항 함수 latexmath:[f, g]의 합성 latexmath:[x \mapsto f(g(x))]을 구현하는 프로시저 ``compose {α β γ : Type} (f : β → γ) (g : α → β) : α → γ``를 정의하고, ``(compose square inc) 6``이 ``49``가 되는지 확인하세요.
+
+[.exercise]
+===== 연습문제 1.43
+
+함수 latexmath:[f]와 자연수 latexmath:[n]을 받아 latexmath:[f]를 latexmath:[n]번 반복 적용하는 함수 latexmath:[x \mapsto f(f(\cdots f(x)\cdots))]를 반환하는 프로시저 ``repeated {α : Type} (f : α → α) (n : Nat) : α → α``를 작성하세요. 예를 들어 ``(repeated square 2) 5``는 ``625``여야 합니다. (힌트: 연습문제 1.42의 ``compose``를 활용하면 편리합니다.)
+
+[.exercise]
+===== 연습문제 1.44
+
+신호 처리에서 함수 latexmath:[f]를 **평활화(__smoothing__)**한다는 것은 점 latexmath:[x]에서의 값을 latexmath:[f(x - dx)], latexmath:[f(x)], latexmath:[f(x + dx)]의 평균으로 바꾸는 연산입니다. ``f``를 받아 평활화된 함수를 반환하는 ``smooth``를 작성하고, 연습문제 1.43의 ``repeated``와 조합해 latexmath:[n]-중 평활화 함수를 생성하는 방법을 보여 주세요.
+
+[.exercise]
+===== 연습문제 1.45
+
+1.3.3절에서 latexmath:[y \mapsto x/y]의 고정점 탐색에 평균 감쇠를 한 번 적용하면 제곱근을, latexmath:[y \mapsto x/y^2]에 한 번 적용하면 세제곱근을 구할 수 있었습니다. 그러나 네제곱근(latexmath:[y \mapsto x/y^3])은 평균 감쇠를 한 번만 적용하면 수렴하지 않으며, 두 번 적용해야 수렴합니다. 실험을 통해 latexmath:[n]제곱근을 구하는 데 필요한 평균 감쇠 횟수의 규칙을 찾고, ``fixedPoint``, ``averageDamp``, ``repeated``를 이용해 임의의 latexmath:[n]제곱근을 계산하는 프로시저를 구현하세요.
+
+[.exercise]
+===== 연습문제 1.46
+
+이 장에서 다룬 여러 수치 기법은 **반복 개선(__iterative improvement__)**이라는 매우 일반적인 계산 전략의 특수한 경우입니다. 추측값이 충분한지 판별하는 함수 ``goodEnough``와 추측값을 개선하는 함수 ``improve``를 인자로 받아, 추측값이 충분해질 때까지 개선을 반복하는 프로시저를 반환하는 ``iterativeImprove``를 작성하세요. 그리고 1.1.7절의 ``sqrt``와 1.3.3절의 ``fixedPoint``를 ``iterativeImprove``를 사용해 다시 작성해 보세요.

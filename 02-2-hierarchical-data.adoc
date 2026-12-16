@@ -1,0 +1,1333 @@
+[[sec-2-2]]
+=== 계층적 데이터와 폐쇄 성질
+
+앞서 살펴보았듯이, 쌍(``α × β``)은 복합 데이터 객체를 구성하는 데 사용할 수 있는 원시적인 “접착제”를 제공합니다. <<fig-2-2>>는 쌍—여기서는 ``(1, 2)``—을 시각화하는 표준 방식인 **박스-포인터 표기법**(__box-and-pointer notation__)을 보여 줍니다. 이 표기법에서 각 객체는 상자를 가리키는 화살표(포인터)로 표현됩니다. 원시 객체의 상자에는 그 값 자체가 들어 있고, 쌍의 상자는 이중 상자로 이루어져 왼쪽 칸은 첫 번째 원소(``.1``)를, 오른쪽 칸은 두 번째 원소(``.2``)를 가리킵니다.
+
+이미 보았듯이 쌍 생성 연산은 수뿐 아니라 **쌍 자체**도 결합할 수 있습니다(연습문제 2.2와 2.3에서 이를 활용했을 것입니다). 그 결과 쌍은 온갖 복잡한 데이터 구조를 만들어 내는 보편적인 구성 요소가 됩니다. <<fig-2-3>>은 쌍을 이용해 1, 2, 3, 4를 결합하는 두 가지 방법을 보여 줍니다.
+
+[[fig-2-2]]
+.쌍 ``(1, 2)``의 박스-포인터 표현
+[literal]
+....
+     ┌───┬───┐
+───► │ ● │ ● │
+     └─┼─┴─┼─┘
+       ▼   ▼
+     ┌───┐ ┌───┐
+     │ 1 │ │ 2 │
+     └───┘ └───┘
+....
+
+[[fig-2-3]]
+.쌍을 이용해 1, 2, 3, 4를 결합하는 두 가지 방법: ``((1, 2), (3, 4))``(위)와 ``(1, (2, (3, 4)))``(아래)
+[literal]
+....
+  ((1, 2), (3, 4)):
+          ┌───┬───┐
+     ───► │ ● │ ● │
+          └─┼─┴─┼─┘
+       ┌────┘   └────┐
+       ▼             ▼
+   ┌───┬───┐     ┌───┬───┐
+   │ ● │ ● │     │ ● │ ● │
+   └─┼─┴─┼─┘     └─┼─┴─┼─┘
+     ▼   ▼         ▼   ▼
+    [1] [2]       [3] [4]
+
+  (1, (2, (3, 4))):
+     ┌───┬───┐   ┌───┬───┐   ┌───┬───┐
+───► │ ● │ ●─┼──►│ ● │ ●─┼──►│ ● │ ● │
+     └─┼─┴───┘   └─┼─┴───┘   └─┼─┴─┼─┘
+       ▼           ▼           ▼   ▼
+      [1]         [2]         [3] [4]
+....
+
+원소가 다시 쌍인 쌍을 만들 수 있는 이 능력은 복합 데이터 표현 도구의 핵심입니다. 우리는 이 능력을 결합 연산의 **폐쇄 성질**(__closure property__)이라 부릅니다. 일반적으로 데이터 객체를 결합하는 연산이 어떤 대상들을 결합해 만든 결과를 다시 **같은 연산**으로 결합할 수 있을 때, 그 연산은 폐쇄 성질을 만족한다고 합니다.footnote:[여기서 “폐쇄(closure)”라는 말은 추상대수학에서 유래했습니다. 어떤 집합의 원소에 연산을 적용한 결과가 다시 그 집합의 원소가 될 때 그 집합은 해당 연산에 대해 닫혀 있다(closed)고 합니다. 프로그래밍 언어 구현에서는 자유 변수를 포획한 함수를 표현하는 기법을 “클로저(closure)”라고 부르기도 하지만, 이 책에서는 그런 의미로 쓰지 않습니다.] 폐쇄 성질은 부분들이 다시 부분들로 이루어지는 **계층적**(__hierarchical__) 구조를 만들어 낼 수 있게 해 주므로, 모든 결합 수단의 핵심적인 힘의 원천입니다.
+
+<<ch-01, 1장>> 처음부터 우리는 함수와 식을 다룰 때 폐쇄 성질을 본질적으로 활용해 왔습니다. 아주 단순한 프로그램을 제외한 거의 모든 프로그램이 “식의 요소가 다시 식이 될 수 있다”는 사실에 의존하기 때문입니다. 이 절에서는 복합 데이터에서 폐쇄 성질이 어떤 결과를 낳는지 살펴봅니다. 시퀀스(리스트)와 트리를 표현하는 표준 기법을 다루고, 폐쇄 성질을 생생하게 보여 주는 그래픽 언어(그림 언어)를 소개하겠습니다.footnote:[결합 수단이 폐쇄 성질을 만족해야 한다는 생각은 자연스럽지만, 고전적인 명령형 언어들은 이를 지원하지 않거나 매우 번거롭게 만들었습니다. 반면 Lisp의 쌍이나 Lean 4의 대수적 데이터 타입(``List``, ``inductive``)은 균일하고 안전한 방식으로 계층적 구조를 자유롭게 구성할 수 있게 해 줍니다. Alan Perlis는 이 책의 서문에서 “10개의 데이터 구조에 10개씩 함수를 두는 것보다, 1개의 데이터 구조에 100개의 함수를 두는 편이 낫다”고 통찰한 바 있습니다.]
+
+[[sec-2-2-1]]
+==== 시퀀스 표현하기
+
+폐쇄 성질로 만들 수 있는 가장 유용한 구조 가운데 하나는 데이터 객체들의 순서 있는 모음인 **시퀀스**(__sequence__)입니다. 시퀀스를 표현하는 가장 직관적인 방법은 <<fig-2-4>>처럼 사슬 모양으로 연결된 **리스트**(__list__)입니다.
+
+[[fig-2-4]]
+.연결 사슬로 표현된 시퀀스 1, 2, 3, 4 (``1 pass:[::] 2 :: 3 :: 4 :: []``)
+[literal]
+....
+     ┌───┬───┐   ┌───┬───┐   ┌───┬───┐   ┌───┬───┐
+───► │ ● │ ●─┼──►│ ● │ ●─┼──►│ ● │ ●─┼──►│ ● │ / │
+     └─┼─┴───┘   └─┼─┴───┘   └─┼─┴───┘   └─┼─┴───┘
+       ▼           ▼           ▼           ▼
+      [1]         [2]         [3]         [4]
+....
+
+Lean 4에서 리스트는 표준 라이브러리에 다음과 같은 귀납적 데이터 타입(``inductive``)으로 내장되어 있습니다.
+
+[source,lean]
+----
+-- Lean 4 표준 라이브러리의 List 정의 (개념적 모습)
+inductive List (α : Type) where
+  | nil  : List α
+  | cons : α → List α → List α
+----
+
+각 노드(``cons``)는 현재 원소(머리, head)와 나머지 리스트(꼬리, tail)를 담고 있으며, 사슬의 끝은 빈 리스트 ``nil``(표기법 ``[]``)로 표시합니다. Lean 4에서는 ``List.cons``를 중위 연산자 ``::``로 쓰고, 리스트 전체를 대괄호 ``[a₁, a₂, ..., aₙ]``로 간결하게 표기합니다. 즉,
+
+[source,lean]
+----
+[1, 2, 3, 4]
+----
+
+는 다음과 완전히 같습니다.
+
+[source,lean]
+----
+1 :: 2 :: 3 :: 4 :: []
+----
+
+리스트의 모든 원소는 동일한 타입 ``α``를 가지며, 리스트 자체의 타입은 ``List α``입니다.
+
+[source,lean]
+----
+def oneThroughFour : List Nat := [1, 2, 3, 4]
+
+#eval oneThroughFour        -- [1, 2, 3, 4]
+#eval oneThroughFour.head?  -- some 1
+#eval oneThroughFour.tail?  -- some [2, 3, 4]
+#eval 10 :: oneThroughFour  -- [10, 1, 2, 3, 4]
+#eval 5 :: oneThroughFour   -- [5, 1, 2, 3, 4]
+----
+
+Scheme에서는 ``car``와 ``cdr``을 중첩 적용(``cadr``, ``caddr`` 등)해 리스트의 원소를 꺼냈지만, Lean 4에서는 **패턴 매칭**(__pattern matching__)을 사용해 리스트의 구조를 안전하고 직관적으로 분해합니다.footnote:[빈 리스트 ``[]``에 ``car``를 호출하면 런타임 오류가 발생하는 Scheme과 달리, Lean 4의 ``head?``와 ``tail?``은 빈 리스트일 때 ``none``을 반환하는 ``Option`` 타입을 돌려주거나, 패턴 매칭을 통해 빈 리스트 경우를 빠짐없이 처리하도록 컴파일러가 강제합니다.]
+
+===== 리스트 연산
+
+리스트를 다루는 표준적인 프로그래밍 기법은 꼬리(``xs``)를 따라 재귀적으로 내려가며 처리하는 것입니다. 예를 들어 리스트와 인덱스 ``n``(0부터 시작)을 받아 ``n``번째 원소를 반환하는 ``listRef`` 함수를 살펴봅시다.
+
+* 리스트가 비어 있으면 해당 원소가 없으므로 ``none``을 반환합니다.
+* 리스트가 ``x pass:[::] xs``이고 ``n = 0``이면 ``some x``를 반환합니다.
+* ``n > 0``이면 꼬리 ``xs``의 ``(n - 1)``번째 원소를 재귀적으로 찾습니다.
+
+[source,lean]
+----
+def listRef {α : Type} : List α → Nat → Option α
+  | [], _ => none
+  | x :: _, 0 => some x
+  | _ :: xs, n + 1 => listRef xs n
+
+def squares : List Nat := [1, 4, 9, 16, 25]
+
+#eval listRef squares 3   -- some 16
+----
+
+리스트 전체를 끝까지 훑어야 하는 경우도 자주 있습니다. 리스트의 원소 개수를 구하는 ``myLength`` 함수는 이 전형적인 패턴을 보여 줍니다.
+
+[source,lean]
+----
+def myLength {α : Type} : List α → Nat
+  | [] => 0
+  | _ :: xs => 1 + myLength xs
+
+def odds : List Nat := [1, 3, 5, 7]
+
+#eval myLength odds   -- 4
+----
+
+``myLength``는 단순한 재귀 계획을 구현합니다.
+
+* 임의의 비어 있지 않은 리스트 ``x pass:[::] xs``의 길이는 ``1 + myLength xs``입니다.
+* 빈 리스트 ``[]``의 길이는 ``0``입니다.
+
+이 계산을 꼬리 재귀(반복적 프로세스) 스타일로 작성할 수도 있습니다.
+
+[source,lean]
+----
+def myLengthIter {α : Type} (items : List α) : Nat :=
+  let rec iter : List α → Nat → Nat
+    | [], count => count
+    | _ :: xs, count => iter xs (count + 1)
+  iter items 0
+----
+
+또 다른 표준 기법은 리스트를 따라 내려가면서 동시에 새로운 결과 리스트를 ``::``로 쌓아 올리는 것입니다. 두 리스트를 이어 붙여 새 리스트를 만드는 ``myAppend``(Lean 4 내장 연산자 ``++``)가 대표적입니다.
+
+[source,lean]
+----
+def myAppend {α : Type} : List α → List α → List α
+  | [], list2 => list2
+  | x :: xs, list2 => x :: myAppend xs list2
+
+#eval myAppend squares odds   -- [1, 4, 9, 16, 25, 1, 3, 5, 7]
+#eval myAppend odds squares   -- [1, 3, 5, 7, 1, 4, 9, 16, 25]
+----
+
+``myAppend`` 역시 명료한 재귀 계획을 따릅니다. ``list1``이 빈 리스트이면 결과는 ``list2``이고, 그렇지 않고 ``x pass:[::] xs``이면 ``xs``와 ``list2``를 이어 붙인 결과 앞에 ``x``를 덧붙입니다.
+
+[.exercise]
+===== 연습문제 2.17
+비어 있지 않은 리스트의 마지막 원소만 담은 리스트(또는 빈 리스트이면 ``[]``)를 반환하는 함수 ``lastPair``를 정의하시오.
+
+[source,lean]
+----
+#eval lastPair [23, 72, 149, 34]   -- [34]
+----
+
+[.exercise]
+===== 연습문제 2.18
+리스트를 인수로 받아 원소들의 순서가 거꾸로 된 리스트를 반환하는 함수 ``myReverse``를 정의하시오.
+
+[source,lean]
+----
+#eval myReverse [1, 4, 9, 16, 25]   -- [25, 16, 9, 4, 1]
+----
+
+[.exercise]
+===== 연습문제 2.19
+1.2.2절의 잔돈 바꾸기 프로그램을 다시 생각해 봅시다. 예를 들어 영국 파운드를 바꾸는 방법의 수를 계산할 수 있도록, 프로그램이 사용하는 화폐 단위를 쉽게 바꿀 수 있으면 좋을 것입니다. 기존 프로그램에서는 화폐에 대한 지식이 함수 내부에 흩어져 있었습니다. 사용할 동전 액면가의 리스트를 인수로 넘겨줄 수 있다면 훨씬 깔끔할 것입니다.
+
+각 화폐를 다음과 같이 리스트로 정의할 수 있습니다.
+
+[source,lean]
+----
+def usCoins : List Int := [50, 25, 10, 5, 1]
+def ukCoins : List Int := [100, 50, 20, 10, 5, 2, 1]
+----
+
+이제 ``cc``를 다음과 같이 호출하여 미국 달러(100센트)를 바꾸는 방법의 수를 구하려 합니다.
+
+[source,lean]
+----
+#eval cc 100 usCoins   -- 292
+----
+
+이를 위해 ``cc``는 두 번째 인수로 동전 리스트를 받도록 다음 형태로 작성합니다.
+
+[source,lean]
+----
+partial def cc (amount : Int) (coinValues : List Int) : Nat :=
+  if amount == 0 then 1
+  else if amount < 0 || noMore coinValues then 0
+  else
+    cc amount (exceptFirstDenomination coinValues) +
+    cc (amount - firstDenomination coinValues) coinValues
+----
+
+리스트 연산을 사용하여 ``firstDenomination``, ``exceptFirstDenomination``, ``noMore``를 정의하시오. 리스트 ``coinValues``의 원소 순서가 ``cc``가 산출하는 답에 영향을 줍니까? 그 이유는 무엇입니까?
+
+[.exercise]
+===== 연습문제 2.20
+Scheme 같은 동적 언어에서는 가변 인자(dotted-tail 표기법)를 써서 임의 개수의 정수를 인수로 받는 함수를 정의하곤 합니다. 정적 타입 언어인 Lean 4에서는 임의 개수의 같은 타입 인수를 명시적으로 리스트(``List Int``)로 전달하거나, 최소 하나의 인수가 필요함을 타입으로 보장하기 위해 ``(first : Int) (rest : List Int)`` 형태로 받습니다.
+
+첫 번째 정수와 같은 홀짝성(parity)을 가진 모든 원소를 순서대로 모은 리스트를 반환하는 함수 ``sameParity (first : Int) (rest : List Int) : List Int``를 작성하시오. 예를 들어 다음과 같이 동작해야 합니다.
+
+[source,lean]
+----
+#eval sameParity 1 [2, 3, 4, 5, 6, 7]   -- [1, 3, 5, 7]
+#eval sameParity 2 [3, 4, 5, 6, 7]      -- [2, 4, 6]
+----
+
+===== 리스트에 매핑하기
+
+리스트를 다룰 때 매우 자주 쓰이는 연산 중 하나는 리스트의 각 원소에 어떤 변환을 적용해 결과 리스트를 만드는 것입니다. 예를 들어 다음 함수는 리스트의 모든 수에 주어진 배율을 곱합니다.
+
+[source,lean]
+----
+def scaleList (items : List Nat) (factor : Nat) : List Nat :=
+  match items with
+  | [] => []
+  | x :: xs => (x * factor) :: scaleList xs factor
+
+#eval scaleList [1, 2, 3, 4, 5] 10   -- [10, 20, 30, 40, 50]
+----
+
+1.3절에서 그랬듯이, 이 일반적인 패턴을 고차 함수로 추상화할 수 있습니다. 바로 ``myMap``(Lean 4 표준 라이브러리의 ``List.map``)입니다. ``myMap``은 한 인수를 받는 함수 ``f : α → β``와 리스트 ``List α``를 받아 각 원소에 ``f``를 적용한 결과 리스트 ``List β``를 반환합니다.footnote:[두 개 이상의 리스트를 동시에 순회하며 각 위치의 원소들을 결합하고 싶을 때는 Lean 4 표준 라이브러리의 ``List.zipWith``를 사용할 수 있습니다. 예를 들어 ``List.zipWith (· + ·) [1, 2, 3] [40, 50, 60]``은 ``[41, 52, 63]``을 반환합니다.]
+
+[source,lean]
+----
+def myMap {α β : Type} (f : α → β) : List α → List β
+  | [] => []
+  | x :: xs => f x :: myMap f xs
+
+#eval myMap Int.natAbs [-10, 2, -11, 17]     -- [10, 2, 11, 17]
+#eval myMap (fun x => x * x) [1, 2, 3, 4]    -- [1, 4, 9, 16]
+----
+
+이제 ``scaleList``를 ``myMap``(또는 ``List.map``)으로 다시 정의할 수 있습니다.
+
+[source,lean]
+----
+def scaleList (items : List Nat) (factor : Nat) : List Nat :=
+  myMap (fun x => x * factor) items
+----
+
+``map``이 중요한 이유는 단순히 공통 패턴을 포착해서만이 아니라, 리스트를 다루는 **더 높은 추상화 수준**을 확립하기 때문입니다. 처음 정의한 ``scaleList``에서는 재귀 구조가 리스트를 원소 하나씩 처리하는 절차에 시선을 집중시킵니다. 반면 ``map``으로 정의한 ``scaleList``는 그 세부 사항을 감추고, 스케일링이 “원소들의 리스트를 결과들의 리스트로 변환하는 연산”임을 강조합니다. 두 정의의 차이는 컴퓨터가 다른 프로세스를 수행한다는 데 있는 것이 아니라, **우리가 프로세스를 사고하는 방식**이 달라진다는 데 있습니다. 사실상 ``map``은 리스트를 변환하는 함수의 구현을 리스트 원소의 추출·결합 세부 사항과 격리하는 추상화 장벽을 세워 줍니다. <<sec-2-2-3, 2.2.3절>>에서는 이처럼 시퀀스를 프로그램 구성의 틀로 활용하는 방법을 더 깊이 탐구합니다.
+
+[.exercise]
+===== 연습문제 2.21
+함수 ``squareList``는 수의 리스트를 인수로 받아 각 수의 제곱으로 이루어진 리스트를 반환합니다.
+
+[source,lean]
+----
+#eval squareList [1, 2, 3, 4]   -- [1, 4, 9, 16]
+----
+
+다음 두 가지 정의의 빈칸(``sorry``)을 채워 ``squareList``를 완성하시오.
+
+[source,lean]
+----
+def squareList1 : List Nat → List Nat
+  | [] => []
+  | x :: xs => sorry
+
+def squareList2 (items : List Nat) : List Nat :=
+  List.map sorry items
+----
+
+[.exercise]
+===== 연습문제 2.22
+Louis Reasoner는 연습문제 2.21의 ``squareList``를 반복적(꼬리 재귀) 프로세스로 다시 작성하려 합니다.
+
+[source,lean]
+----
+def squareList (items : List Nat) : List Nat :=
+  let rec iter (things answer : List Nat) : List Nat :=
+    match things with
+    | [] => answer
+    | x :: xs => iter xs ((x * x) :: answer)
+  iter items []
+----
+
+안타깝게도 이렇게 정의하면 결과 리스트가 원하는 순서의 **역순**으로 나옵니다. 왜 그럴까요?
+
+Louis는 이 버그를 고치려고 ``::``의 두 인수 순서를 바꾸어 ``answer pass:[::] (x * x)``라고 고쳐 보았습니다. Scheme에서는 실행은 되지만 엉뚱한 중첩 쌍 구조가 만들어지고, Lean 4에서는 아예 **컴파일 타임 타입 오류**가 발생합니다. 그 이유를 설명하시오.
+
+[.exercise]
+===== 연습문제 2.23
+``forEach``는 ``map``과 비슷하게 함수와 리스트를 인수로 받습니다. 하지만 결과 리스트를 만드는 대신, 리스트의 각 원소에 왼쪽에서 오른쪽으로 차례대로 동작(예: 화면 출력 같은 ``IO`` 작용)을 수행합니다. 예를 들면 다음과 같습니다.
+
+[source,lean]
+----
+#eval forEach (fun x => IO.println x) [57, 321, 88]
+-- 출력:
+-- 57
+-- 321
+-- 88
+----
+
+반환 타입이 ``IO Unit``인 ``forEach {α : Type} (f : α → IO Unit) : List α → IO Unit``을 구현하시오.
+
+[[sec-2-2-2]]
+==== 계층적 구조
+
+시퀀스의 표현은 원소가 다시 시퀀스일 수 있는 구조로 자연스럽게 일반화됩니다. 동적 타입 언어인 Scheme에서는 리스트 안에 수와 하위 리스트를 자유롭게 섞어 ``((1 2) 3 4)``처럼 표현하지만, 정적 타입 언어인 Lean 4에서 ``List Nat``의 원소는 반드시 ``Nat``이어야 합니다. 따라서 임의 깊이로 중첩된 계층적 구조, 즉 **트리**(__tree__)를 표현하려면 다음과 같은 귀납적 데이터 타입 ``Tree``를 정의합니다.
+
+[source,lean]
+----
+inductive Tree (α : Type) where
+  | leaf (v : α)
+  | node (children : List (Tree α))
+  deriving Repr, BEq
+----
+
+이 정의는 트리가 하나의 잎(``leaf``)이거나, 자식 트리들의 리스트를 담은 내부 마디(``node``)임을 명확히 선언합니다. 예를 들어 ``((1 2) 3 4)``에 해당하는 트리는 다음과 같이 구성합니다.
+
+[source,lean]
+----
+def sampleTree : Tree Nat :=
+  .node [.node [.leaf 1, .leaf 2], .leaf 3, .leaf 4]
+----
+
+<<fig-2-5>>와 <<fig-2-6>>은 이 구조를 중첩 리스트 관점과 트리 관점에서 시각화한 것입니다.
+
+[[fig-2-5,그림 2-5]]
+.``node [node [leaf 1, leaf 2], leaf 3, leaf 4]``의 계층 구조
+[literal]
+....
+  node ──► [ node ──► [ leaf 1, leaf 2 ],  leaf 3,  leaf 4 ]
+....
+
+[[fig-2-6,그림 2-6]]
+.<<fig-2-5>>의 구조를 트리로 본 모습
+[literal]
+....
+            ((1 2) 3 4)
+           ╱     │     ╲
+          ╱      │      ╲
+       (1 2)     3       4
+       ╱   ╲
+      1     2
+....
+
+재귀는 트리 구조를 다루는 가장 자연스러운 도구입니다. 트리에 대한 연산을 각 가지(자식 서브트리)에 대한 연산으로 환원하고, 이를 잎에 도달할 때까지 반복하면 되기 때문입니다. 예를 들어 트리의 모든 잎의 개수를 세는 ``countLeaves`` 함수를 살펴봅시다.
+
+[source,lean]
+----
+def countLeaves {α : Type} : Tree α → Nat
+  | .leaf _ => 1
+  | .node [] => 0
+  | .node (t :: ts) => countLeaves t + countLeaves (.node ts)
+
+#eval countLeaves sampleTree                        -- 4
+#eval countLeaves (.node [sampleTree, sampleTree])  -- 8
+----
+
+``countLeaves``의 재귀 계획은 매우 투명합니다.
+
+* 잎(``.leaf _``)의 잎 개수는 1입니다.
+* 자식이 없는 빈 마디(``.node []``)의 잎 개수는 0입니다.
+* 첫 번째 자식 ``t``와 나머지 자식들 ``ts``를 가진 마디의 잎 개수는 ``countLeaves t + countLeaves (.node ts)``입니다.
+
+Lean 4의 패턴 매칭 덕분에 ``null?``과 ``pair?``의 검사 순서를 헷갈릴 염려 없이, 모든 생성자 경우를 완전하고 안전하게 처리할 수 있습니다.
+
+[.exercise]
+===== 연습문제 2.24
+다음 트리 값의 구조를 해석하여 박스-포인터(계층 리스트) 표현과 <<fig-2-6>> 같은 트리 그림으로 나타내시오.
+
+[source,lean]
+----
+def exTree : Tree Nat :=
+  .node [.leaf 1, .node [.leaf 2, .node [.leaf 3, .leaf 4]]]
+----
+
+[.exercise]
+===== 연습문제 2.25
+다음 각각의 ``Tree Nat``에서 패턴 매칭(또는 리스트/트리 접근 함수)을 사용해 숫자 ``7``을 꺼내는 식을 작성하시오.
+
+[source,lean]
+----
+-- 1) (1 3 (5 7) 9)
+def t1 : Tree Nat :=
+  .node [.leaf 1, .leaf 3, .node [.leaf 5, .leaf 7], .leaf 9]
+
+-- 2) ((7))
+def t2 : Tree Nat :=
+  .node [.node [.leaf 7]]
+
+-- 3) (1 (2 (3 (4 (5 (6 7))))))
+def t3 : Tree Nat :=
+  .node [.leaf 1, .node [.leaf 2, .node [.leaf 3,
+    .node [.leaf 4, .node [.leaf 5, .node [.leaf 6, .leaf 7]]]]]]
+----
+
+[.exercise]
+===== 연습문제 2.26
+두 리스트 ``x``와 ``y``를 다음과 같이 정의했다고 합시다.
+
+[source,lean]
+----
+def x : List Nat := [1, 2, 3]
+def y : List Nat := [4, 5, 6]
+----
+
+다음 각 식을 평가했을 때 타입과 결과 값은 무엇입니까? (세 번째 식과 ``x pass:[::] y``의 차이에 주목하시오.)
+
+[source,lean]
+----
+#eval x ++ y
+#eval (x, y)
+#eval [x, y]
+----
+
+[.exercise]
+===== 연습문제 2.27
+연습문제 2.18의 ``myReverse``를 확장하여, ``Tree α``의 최상위 자식 순서뿐 아니라 모든 하위 서브트리의 순서까지 재귀적으로 뒤집는 ``deepReverse`` 함수를 작성하시오. 예를 들어 다음과 같이 동작해야 합니다.
+
+[source,lean]
+----
+def xTree : Tree Nat :=
+  .node [.node [.leaf 1, .leaf 2], .node [.leaf 3, .leaf 4]]
+
+-- deepReverse xTree =>
+--   .node [.node [.leaf 4, .leaf 3], .node [.leaf 2, .leaf 1]]
+----
+
+[.exercise]
+===== 연습문제 2.28
+``Tree α``를 인수로 받아 트리의 모든 잎을 왼쪽에서 오른쪽 순서로 담은 ``List α``를 반환하는 함수 ``fringe``를 작성하시오.
+
+[source,lean]
+----
+#eval fringe xTree                    -- [1, 2, 3, 4]
+#eval fringe (.node [xTree, xTree])   -- [1, 2, 3, 4, 1, 2, 3, 4]
+----
+
+[.exercise]
+===== 연습문제 2.29
+이진 모빌(__binary mobile__)은 왼쪽 가지와 오른쪽 가지라는 두 개의 가지로 이루어집니다. 각 가지는 일정한 길이의 막대 끝에 단순한 추(무게) 또는 또 다른 이진 모빌이 매달린 구조입니다. Lean 4에서는 상호 재귀적인 데이터 타입으로 이를 간결하게 표현할 수 있습니다.
+
+[source,lean]
+----
+mutual
+  inductive Mobile where
+    | mk (left right : Branch)
+    deriving Repr
+
+  inductive Branch where
+    | weight (length : Nat) (w : Nat)
+    | submobile (length : Nat) (m : Mobile)
+    deriving Repr
+end
+----
+
+. 모빌에서 왼쪽·오른쪽 가지를 꺼내는 선택자 ``leftBranch``, ``rightBranch``와, 가지의 길이를 꺼내는 ``branchLength``를 작성하시오.
+. 모빌의 전체 무게를 반환하는 함수 ``totalWeight : Mobile → Nat``를 정의하시오.
+. 모빌이 **균형 잡혀 있다**(__balanced__)는 것은, 왼쪽 가지가 가하는 토크(왼쪽 막대 길이 × 왼쪽 가지의 총무게)가 오른쪽 가지의 토크와 같고, 각 가지에 매달린 모든 하위 모빌 역시 균형 잡혀 있음을 뜻합니다. 이진 모빌이 균형 잡혀 있는지 검사하는 술어 ``isBalanced : Mobile → Bool``을 작성하시오.
+. 만약 모빌과 가지의 내부 표현을 ``structure``나 중첩 쌍(``Prod``)으로 바꾼다면, ``totalWeight``와 ``isBalanced``를 얼마나 수정해야 합니까?
+
+===== 트리에 매핑하기
+
+``map``이 시퀀스를 다루는 강력한 추상화인 것처럼, ``map``과 재귀의 결합은 트리를 다루는 강력한 추상화입니다. 예를 들어 2.2.1절의 ``scaleList``에 대응하는 ``scaleTree``는 수로 이루어진 트리와 배율을 받아 각 잎에 배율을 곱한 같은 모양의 트리를 반환합니다. 직접 재귀로 작성하면 다음과 같습니다.
+
+[source,lean]
+----
+def scaleTree (tree : Tree Nat) (factor : Nat) : Tree Nat :=
+  match tree with
+  | .leaf v => .leaf (v * factor)
+  | .node children => .node (scaleChildren children)
+where
+  scaleChildren : List (Tree Nat) → List (Tree Nat)
+  | [] => []
+  | t :: ts => scaleTree t factor :: scaleChildren ts
+----
+
+또 다른 방법은 트리의 내부 마디를 **서브트리들의 시퀀스**로 보고 ``List.map``을 사용하는 것입니다.
+
+[source,lean]
+----
+partial def scaleTreeMap (tree : Tree Nat) (factor : Nat) : Tree Nat :=
+  match tree with
+  | .leaf v => .leaf (v * factor)
+  | .node children =>
+      .node (children.map (fun subTree => scaleTreeMap subTree factor))
+----
+
+많은 트리 연산이 이처럼 시퀀스 연산과 재귀의 조합으로 간결하게 구현됩니다.
+
+[.exercise]
+===== 연습문제 2.30
+연습문제 2.21의 ``squareList``에 대응하는 ``squareTree : Tree Nat → Tree Nat``를 정의하시오. 모든 잎의 값을 제곱한 같은 모양의 트리를 반환해야 합니다. 고차 함수 없이 직접 재귀로 작성한 버전과, ``List.map``과 재귀를 함께 사용한 버전을 모두 구현하시오.
+
+[.exercise]
+===== 연습문제 2.31
+연습문제 2.30의 해답을 추상화하여, ``squareTree``를 다음과 같이 정의할 수 있도록 일반 고차 함수 ``treeMap {α β : Type} (f : α → β) (tree : Tree α) : Tree β``를 정의하시오.
+
+[source,lean]
+----
+def squareTree (tree : Tree Nat) : Tree Nat :=
+  treeMap (fun x => x * x) tree
+----
+
+[.exercise]
+===== 연습문제 2.32
+서로 다른 원소들의 리스트로 집합을 표현하고, 그 집합의 모든 부분집합의 집합(멱집합)을 리스트의 리스트(``List (List α)``)로 표현할 수 있습니다. 예를 들어 집합이 ``[1, 2, 3]``이면 모든 부분집합의 리스트는 ``[[], [3], [2], [2, 3], [1], [1, 3], [1, 2], [1, 2, 3]]``입니다. 다음 ``subsets`` 함수의 빈칸(``sorry``)을 채우고, 이 정의가 왜 올바르게 동작하는지 명확히 설명하시오.
+
+[source,lean]
+----
+def subsets {α : Type} : List α → List (List α)
+  | [] => [[]]
+  | x :: xs =>
+      let rest := subsets xs
+      rest ++ rest.map (fun s => sorry)
+----
+
+[[sec-2-2-3]]
+==== 규약적 인터페이스로서의 시퀀스
+
+복합 데이터를 다루면서 우리는 데이터 추상화가 표현의 세부 사항에 얽매이지 않고 프로그램을 설계하게 해 주며, 대안 표현을 실험할 유연성을 지켜 준다는 점을 강조했습니다. 이 소절에서는 데이터 구조를 다루는 또 하나의 강력한 설계 원리인 **규약적 인터페이스**(__conventional interfaces__)를 소개합니다.
+
+다음 두 함수를 비교해 봅시다. 첫 번째는 ``Tree Nat``을 받아 홀수인 잎들의 제곱의 합을 계산하는 ``sumOddSquares``입니다.
+
+[source,lean]
+----
+def sumOddSquares : Tree Nat → Nat
+  | .leaf v => if v % 2 == 1 then v * v else 0
+  | .node [] => 0
+  | .node (t :: ts) => sumOddSquares t + sumOddSquares (.node ts)
+----
+
+두 번째는 latexmath:[0]부터 latexmath:[n]까지의 피보나치 수 latexmath:[\text{Fib}(k)] 중 짝수인 것들만 모아 리스트로 만드는 ``evenFibs``입니다.
+
+[source,lean]
+----
+def fib : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | n + 2 => fib (n + 1) + fib n
+
+def evenFibs (n : Nat) : List Nat :=
+  let rec next (k : Nat) : List Nat :=
+    if k > n then []
+    else
+      let f := fib k
+      if f % 2 == 0 then f :: next (k + 1)
+      else next (k + 1)
+  next 0
+----
+
+겉보기에 두 함수의 구조는 완전히 달라 보입니다. 하지만 두 계산을 추상적으로 기술해 보면 놀라운 공통점이 드러납니다. 첫 번째 프로그램은 다음과 같이 동작합니다.
+
+* 트리의 잎들을 **열거**(enumerate)하고,
+* 그중 홀수만 **필터링**(filter)한 뒤,
+* 선택된 각 원소를 제곱으로 **매핑**(map)하고,
+* 초깃값 ``0``에서 시작해 ``+``로 결과를 **누적**(accumulate)합니다.
+
+두 번째 프로그램은 다음과 같이 동작합니다.
+
+* ``0``부터 ``n``까지의 정수를 **열거**하고,
+* 각 정수의 피보나치 수를 계산하도록 **매핑**한 뒤,
+* 그중 짝수만 **필터링**하고,
+* 빈 리스트 ``[]``에서 시작해 ``::``로 결과를 **누적**합니다.
+
+신호 처리 공학자라면 이 과정을 <<fig-2-7>>처럼 여러 단계를 거치며 흘러가는 신호의 흐름으로 자연스럽게 개념화할 것입니다.
+
+[[fig-2-7]]
+.``sumOddSquares``(위)와 ``evenFibs``(아래)의 신호 흐름 계획
+[literal]
+....
+sumOddSquares:
+┌───────────────┐   ┌──────────────┐   ┌─────────────┐   ┌────────────────┐
+│ enumerateTree │──►│ filter odd   │──►│ map square  │──►│ accumulate +,0 │
+└───────────────┘   └──────────────┘   └─────────────┘   └────────────────┘
+
+evenFibs:
+┌───────────────────┐   ┌──────────┐   ┌──────────────┐   ┌─────────────────┐
+│ enumerateInterval │──►│ map fib  │──►│ filter even  │──►│ accumulate ::,[]│
+└───────────────────┘   └──────────┘   └──────────────┘   └─────────────────┘
+....
+
+안타깝게도 앞서 작성한 두 함수 정의는 이러한 신호 흐름 구조를 전혀 드러내지 못합니다. 열거, 필터링, 매핑, 누적이 재귀 구조와 조건식 곳곳에 뒤섞여 있기 때문입니다. 신호 흐름 구조가 코드 자체에 선명하게 드러나도록 프로그램을 조직할 수 있다면, 코드의 개념적 명확성이 크게 높아질 것입니다.
+
+===== 시퀀스 연산
+
+신호 흐름 구조를 코드에 그대로 반영하는 열쇠는 한 단계에서 다음 단계로 흘러가는 “신호”를 **리스트(시퀀스)**로 표현하는 것입니다. 그러면 각 단계는 표준 리스트 연산으로 구현할 수 있습니다.
+
+매핑 단계는 이미 정의한 ``List.map``을 사용합니다.
+
+[source,lean]
+----
+#eval List.map (fun x => x * x) [1, 2, 3, 4, 5]   -- [1, 4, 9, 16, 25]
+----
+
+주어진 술어를 만족하는 원소만 골라내는 필터링은 ``myFilter``(표준 라이브러리 ``List.filter``)로 구현합니다.
+
+[source,lean]
+----
+def myFilter {α : Type} (pred : α → Bool) : List α → List α
+  | [] => []
+  | x :: xs =>
+      if pred x then x :: myFilter pred xs
+      else myFilter pred xs
+
+#eval myFilter (fun x => x % 2 == 1) [1, 2, 3, 4, 5]   -- [1, 3, 5]
+----
+
+누적 연산은 ``accumulate``(표준 라이브러리 ``List.foldr``)로 구현합니다.
+
+[source,lean]
+----
+def accumulate {α β : Type} (op : α → β → β) (initial : β) : List α → β
+  | [] => initial
+  | x :: xs => op x (accumulate op initial xs)
+
+#eval accumulate (· + ·) 0 [1, 2, 3, 4, 5]     -- 15
+#eval accumulate (· * ·) 1 [1, 2, 3, 4, 5]     -- 120
+#eval accumulate (· :: ·) [] [1, 2, 3, 4, 5]   -- [1, 2, 3, 4, 5]
+----
+
+이제 신호 흐름도를 완성하는 데 남은 것은 처리할 원소 시퀀스를 생성하는 **열거자**(__enumerator__)입니다. 주어진 범위의 정수를 생성하는 ``enumerateInterval``과 트리의 잎을 열거하는 ``enumerateTree``는 다음과 같이 정의합니다.footnote:[``enumerateTree``는 사실상 연습문제 2.28의 ``fringe``와 동일한 함수입니다. 여기서는 일반적인 시퀀스 조작 패밀리의 일원임을 강조하기 위해 이름을 바꾸었습니다.]
+
+[source,lean]
+----
+def enumerateInterval (low high : Nat) : List Nat :=
+  if low > high then []
+  else low :: enumerateInterval (low + 1) high
+termination_by high + 1 - low
+
+#eval enumerateInterval 2 7   -- [2, 3, 4, 5, 6, 7]
+
+def enumerateTree {α : Type} : Tree α → List α
+  | .leaf v => [v]
+  | .node [] => []
+  | .node (t :: ts) => enumerateTree t ++ enumerateTree (.node ts)
+
+#eval enumerateTree (.node [.leaf 1, .node [.leaf 2, .node [.leaf 3, .leaf 4]], .leaf 5])
+-- [1, 2, 3, 4, 5]
+----
+
+이제 ``sumOddSquares``와 ``evenFibs``를 신호 흐름도 그대로 재구성할 수 있습니다.
+
+[source,lean]
+----
+def sumOddSquares (tree : Tree Nat) : Nat :=
+  accumulate (· + ·) 0
+    (List.map (fun x => x * x)
+      (List.filter (fun x => x % 2 == 1)
+        (enumerateTree tree)))
+
+def evenFibs (n : Nat) : List Nat :=
+  accumulate (· :: ·) []
+    (List.filter (fun x => x % 2 == 0)
+      (List.map fib
+        (enumerateInterval 0 n)))
+----
+
+프로그램을 시퀀스 연산으로 표현하는 진정한 가치는 **모듈화된 설계**(__modular design__)를 가능하게 한다는 데 있습니다. 표준 부품 라이브러리를 자유롭게 조합해 새로운 프로그램을 순식간에 조립할 수 있습니다. 예를 들어 처음 latexmath:[n + 1]개 피보나치 수의 제곱 리스트를 구하거나, 시퀀스 속 홀수들의 제곱의 곱을 구하는 프로그램은 기존 부품을 그대로 재사용합니다.
+
+[source,lean]
+----
+def listFibSquares (n : Nat) : List Nat :=
+  accumulate (· :: ·) []
+    (List.map (fun x => x * x)
+      (List.map fib
+        (enumerateInterval 0 n)))
+
+#eval listFibSquares 10
+-- [0, 1, 1, 4, 9, 25, 64, 169, 441, 1156, 3025]
+
+def productOfSquaresOfOddElements (seq : List Nat) : Nat :=
+  accumulate (· * ·) 1
+    (List.map (fun x => x * x)
+      (List.filter (fun x => x % 2 == 1) seq))
+
+#eval productOfSquaresOfOddElements [1, 2, 3, 4, 5]   -- 225
+----
+
+일반적인 데이터 처리 응용에도 똑같이 적용됩니다. 직원 레코드 리스트에서 가장 연봉이 높은 프로그래머의 연봉을 찾는 함수는 다음과 같이 간결하게 작성됩니다.
+
+[source,lean]
+----
+structure Employee where
+  name : String
+  isProgrammer : Bool
+  salary : Nat
+
+def salaryOfHighestPaidProgrammer (records : List Employee) : Nat :=
+  accumulate max 0
+    (List.map (·.salary)
+      (List.filter (·.isProgrammer) records))
+----
+
+리스트로 구현된 시퀀스는 처리 모듈들을 유연하게 결합하는 **규약적 인터페이스** 역할을 합니다. 또한 데이터 구조에 대한 의존성을 소수의 시퀀스 연산으로 국한시키므로, 나중에 3.5절에서 무한 시퀀스(스트림)로 패러다임을 확장할 때도 전체 설계를 그대로 유지할 수 있습니다.
+
+[.exercise]
+===== 연습문제 2.33
+다음 기본 리스트 연산들을 ``accumulate``를 사용해 완성하시오.
+
+[source,lean]
+----
+def mapViaAcc {α β : Type} (p : α → β) (seq : List α) : List β :=
+  accumulate (fun x y => sorry) [] seq
+
+def appendViaAcc {α : Type} (seq1 seq2 : List α) : List α :=
+  accumulate (· :: ·) sorry sorry
+
+def lengthViaAcc {α : Type} (seq : List α) : Nat :=
+  accumulate (fun _ acc => sorry) 0 seq
+----
+
+[.exercise]
+===== 연습문제 2.34
+주어진 latexmath:[x]에서 다항식
+
+[stem]
+++++
+a_n x^n + a_{n-1} x^{n-1} + \cdots + a_1 x + a_0
+++++
+
+의 값을 계산하는 과정도 누적으로 표현할 수 있습니다. 이를 위해 계산을 다음과 같이 구조화하는 **호너의 규칙**(__Horner's rule__)을 사용합니다.
+
+[stem]
+++++
+(\cdots (a_n x + a_{n-1}) x + \cdots + a_1) x + a_0
+++++
+
+즉, latexmath:[a_n]에서 시작해 latexmath:[x]를 곱하고 latexmath:[a_{n-1}]을 더한 뒤 다시 latexmath:[x]를 곱하는 과정을 latexmath:[a_0]에 도달할 때까지 반복합니다. 계수들이 latexmath:[a_0]부터 latexmath:[a_n] 순서로 리스트에 들어 있다고 가정하고, 다음 템플릿을 완성하시오.
+
+[source,lean]
+----
+def hornerEval (x : Float) (coeffSeq : List Float) : Float :=
+  accumulate (fun thisCoeff higherTerms => sorry) 0.0 coeffSeq
+----
+
+예를 들어 latexmath:[x = 2]에서 latexmath:[1 + 3x + 5x^3 + x^5]을 계산하려면 ``hornerEval 2.0 [1, 3, 0, 5, 0, 1]``을 평가하면 됩니다.
+
+[.exercise]
+===== 연습문제 2.35
+2.2.2절의 ``countLeaves``를 ``accumulate``와 ``List.map``을 사용하여 다시 정의하시오.
+
+[source,lean]
+----
+partial def countLeavesAcc {α : Type} (t : Tree α) : Nat :=
+  match t with
+  | .leaf _ => 1
+  | .node children =>
+      accumulate sorry sorry (List.map sorry children)
+----
+
+[.exercise]
+===== 연습문제 2.36
+함수 ``accumulateN``은 ``accumulate``와 비슷하지만, 길이가 모두 같은 시퀀스들의 시퀀스(``List (List α)``)를 세 번째 인수로 받습니다. 각 시퀀스의 첫 번째 원소들끼리, 두 번째 원소들끼리, … 지정된 연산으로 누적한 결과 시퀀스를 반환합니다. 예를 들어 ``s = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]``일 때 ``accumulateN (· + ·) 0 s``는 ``[22, 26, 30]``이 됩니다. 다음 정의의 빈칸을 채우시오.
+
+[source,lean]
+----
+partial def accumulateN {α β : Type} (op : α → β → β) (init : β)
+    (seqs : List (List α)) : List β :=
+  match seqs with
+  | [] => []
+  | [] :: _ => []
+  | _ =>
+      accumulate op init (sorry) ::
+      accumulateN op init (sorry)
+----
+
+[.exercise]
+===== 연습문제 2.37
+벡터 latexmath:[v = (v_i)]를 수의 리스트(``List Float``)로, 행렬 latexmath:[m = (m_{ij})]를 행 벡터들의 리스트(``List (List Float)``)로 표현한다고 합시다. 예를 들어 행렬
+
+[stem]
+++++
+\begin{pmatrix}
+1 & 2 & 3 & 4 \\
+4 & 5 & 6 & 6 \\
+6 & 7 & 8 & 9
+\end{pmatrix}
+++++
+
+은 ``[[1, 2, 3, 4], [4, 5, 6, 6], [6, 7, 8, 9]]``로 표현됩니다. 이 표현으로 다음 기본 행렬·벡터 연산을 시퀀스 연산으로 간결하게 표현할 수 있습니다.
+
+[stem]
+++++
+\begin{aligned}
+\text{dotProduct}(v, w) &= \sum_i v_i w_i \\
+\text{matrixMulVector}(m, v) &= t, \quad t_i = \sum_j m_{ij} v_j \\
+\text{matrixMulMatrix}(m, n) &= p, \quad p_{ij} = \sum_k m_{ik} n_{kj} \\
+\text{transpose}(m) &= n, \quad n_{ij} = m_{ji}
+\end{aligned}
+++++
+
+내적 ``dotProduct``는 ``List.zipWith``를 써서 다음과 같이 정의할 수 있습니다.
+
+[source,lean]
+----
+def dotProduct (v w : List Float) : Float :=
+  accumulate (· + ·) 0.0 (List.zipWith (· * ·) v w)
+----
+
+나머지 행렬 연산 함수들의 빈칸을 완성하시오(연습문제 2.36의 ``accumulateN``을 활용하십시오).
+
+[source,lean]
+----
+def matrixMulVector (m : List (List Float)) (v : List Float) : List Float :=
+  List.map sorry m
+
+def transpose {α : Type} (mat : List (List α)) : List (List α) :=
+  accumulateN sorry sorry mat
+
+def matrixMulMatrix (m n : List (List Float)) : List (List Float) :=
+  let cols := transpose n
+  List.map sorry m
+----
+
+[.exercise]
+===== 연습문제 2.38
+``accumulate`` 함수는 시퀀스의 첫 번째 원소를 오른쪽 나머지 원소들의 결합 결과와 합치기 때문에 **``foldRight``**(Lean 4의 ``List.foldr``)라고도 합니다. 이와 반대 방향으로 왼쪽부터 원소를 결합하는 **``foldLeft``**(Lean 4의 ``List.foldl``)도 있습니다.
+
+[source,lean]
+----
+def foldLeft {α β : Type} (op : β → α → β) (initial : β) (seq : List α) : β :=
+  let rec iter (result : β) : List α → β
+    | [] => result
+    | x :: xs => iter (op result x) xs
+  iter initial seq
+----
+
+다음 식들의 값은 각각 무엇입니까?
+
+[source,lean]
+----
+#eval accumulate (· / ·) 1.0 [1.0, 2.0, 3.0]
+#eval foldLeft (· / ·) 1.0 [1.0, 2.0, 3.0]
+#eval accumulate (fun x y => s!"({x}, {y})") "[]" ["1", "2", "3"]
+#eval foldLeft (fun x y => s!"({x}, {y})") "[]" ["1", "2", "3"]
+----
+
+임의의 시퀀스에 대해 ``accumulate``(``foldRight``)와 ``foldLeft``가 항상 같은 값을 산출하려면, 연산 ``op``가 어떤 대수적 성질을 만족해야 합니까?
+
+[.exercise]
+===== 연습문제 2.39
+연습문제 2.18의 ``myReverse``를 ``accumulate``(``foldRight``)와 ``foldLeft``로 각각 구현하시오.
+
+[source,lean]
+----
+def reverseR {α : Type} (seq : List α) : List α :=
+  accumulate (fun x y => sorry) [] seq
+
+def reverseL {α : Type} (seq : List α) : List α :=
+  foldLeft (fun acc x => sorry) [] seq
+----
+
+===== 중첩 매핑
+
+시퀀스 패러다임을 확장하면 흔히 중첩 반복문으로 작성하는 계산도 우아하게 표현할 수 있습니다.footnote:[중첩 매핑을 통한 이 접근법은 David Turner의 KRC와 Miranda 언어에서 영감을 받았습니다. 3.5.3절에서는 이를 무한 시퀀스로 일반화합니다.] 다음 문제를 생각해 봅시다. 양의 정수 latexmath:[n]이 주어졌을 때, latexmath:[1 \le j < i \le n]이고 latexmath:[i + j]가 소수(prime)인 모든 순서쌍 latexmath:[(i, j)]를 찾으시오. 예를 들어 latexmath:[n = 6]이면 결과는 다음과 같습니다.
+
+|===
+| latexmath:[i] | 2 | 3 | 4 | 4 | 5 | 6 | 6
+| latexmath:[j] | 1 | 2 | 1 | 3 | 2 | 1 | 5
+| latexmath:[i + j] | 3 | 5 | 5 | 7 | 7 | 7 | 11
+|===
+
+이 계산을 조직하는 자연스러운 방법은 모든 순서쌍 latexmath:[(i, j)]의 시퀀스를 생성하고, 합이 소수인 쌍만 필터링한 뒤, 통과한 각 쌍에 대해 세 원소 튜플 latexmath:[(i, j, i + j)]를 만드는 것입니다.
+
+각 latexmath:[i \in [1, n\]]에 대해 latexmath:[j \in [1, i - 1\]]을 열거하여 쌍 ``(i, j)``를 만들고, 모든 latexmath:[i]에 대한 리스트들을 ``++``(append)로 이어 붙입니다. 매핑과 ``++`` 누적을 결합하는 이 패턴은 너무나 자주 쓰이므로 별도의 함수 ``flatmap``(Lean 4 표준 라이브러리의 ``List.flatMap``)으로 추상화합니다.
+
+[source,lean]
+----
+def flatmap {α β : Type} (f : α → List β) (seq : List α) : List β :=
+  accumulate (· ++ ·) [] (List.map f seq)
+----
+
+이제 합이 소수인지 검사하는 술어 ``isPrimeSum``과 결과 튜플을 만드는 ``makePairSum``을 정의합니다(1.2.6절의 소수 판별 함수 ``isPrime``을 가정합니다).
+
+[source,lean]
+----
+def isPrimeSum (pair : Nat × Nat) : Bool :=
+  isPrime (pair.1 + pair.2)
+
+def makePairSum (pair : Nat × Nat) : Nat × Nat × Nat :=
+  (pair.1, pair.2, pair.1 + pair.2)
+
+def primeSumPairs (n : Nat) : List (Nat × Nat × Nat) :=
+  List.map makePairSum
+    (List.filter isPrimeSum
+      (flatmap (fun i =>
+        List.map (fun j => (i, j))
+          (enumerateInterval 1 (i - 1)))
+        (enumerateInterval 1 n)))
+----
+
+중첩 매핑은 정수 구간 열거 외의 문제에도 유용합니다. 집합 latexmath:[S]의 모든 **순열**(__permutations__)을 생성하는 문제를 생각해 봅시다. 예를 들어 ``[1, 2, 3]``의 순열은 6가지입니다. 계획은 단순합니다. latexmath:[S]의 각 원소 latexmath:[x]에 대해 latexmath:[S \setminus \{x\}]의 순열들을 재귀적으로 생성하고, 각 순열의 맨 앞에 latexmath:[x]를 붙입니다.
+
+[source,lean]
+----
+def removeItem {α : Type} [BEq α] (item : α) (seq : List α) : List α :=
+  List.filter (fun x => x != item) seq
+
+partial def permutations {α : Type} [BEq α] : List α → List (List α)
+  | [] => [[]]          -- 빈 집합 하나만 담은 시퀀스
+  | s =>
+      flatmap (fun x =>
+        List.map (fun p => x :: p)
+          (permutations (removeItem x s)))
+        s
+----
+
+[.exercise]
+===== 연습문제 2.40
+정수 latexmath:[n]이 주어졌을 때 latexmath:[1 \le j < i \le n]인 모든 쌍 ``(i, j)``의 시퀀스를 생성하는 함수 ``uniquePairs (n : Nat) : List (Nat × Nat)``를 정의하고, 이를 사용해 위의 ``primeSumPairs`` 정의를 간결하게 고치시오.
+
+[.exercise]
+===== 연습문제 2.41
+양의 정수 latexmath:[n]과 latexmath:[s]가 주어졌을 때, latexmath:[n] 이하의 서로 다른 세 양의 정수 latexmath:[i, j, k]로 이루어지고 합이 latexmath:[s]인 모든 순서쌍 ``(i, j, k)``를 찾는 함수를 작성하시오.
+
+[.exercise]
+===== 연습문제 2.42
+**8-퀸 퍼즐**(__eight-queens puzzle__)은 체스판 위에 여덟 개의 퀸을 서로 공격하지 못하도록(즉, 같은 행·열·대각선에 두 퀸이 놓이지 않도록) 배치하는 문제입니다. <<fig-2-8>>은 해답 가운데 하나를 보여 줍니다.
+
+[[fig-2-8]]
+.8-퀸 퍼즐의 한 가지 해답
+[literal]
+....
+  ┌───┬───┬───┬───┬───┬───┬───┬───┐
+8 │   │   │   │   │   │ Q │   │   │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+7 │   │   │ Q │   │   │   │   │   │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+6 │ Q │   │   │   │   │   │   │   │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+5 │   │   │   │   │   │   │ Q │   │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+4 │   │   │   │   │ Q │   │   │   │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+3 │   │   │   │   │   │   │   │ Q │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+2 │   │ Q │   │   │   │   │   │   │
+  ├───┼───┼───┼───┼───┼───┼───┼───┤
+1 │   │   │   │ Q │   │   │   │   │
+  └───┴───┴───┴───┴───┴───┴───┴───┘
+    1   2   3   4   5   6   7   8
+....
+
+이 퍼즐을 푸는 재귀적 방법은 다음과 같습니다. 처음 latexmath:[k - 1]개 열에 latexmath:[k - 1]개의 퀸을 안전하게 배치하는 모든 방법의 시퀀스를 이미 구했다고 가정합니다. 각 배치에 대해 latexmath:[k]번째 열의 모든 행에 새 퀸을 놓아 확장된 배치를 생성한 뒤, latexmath:[k]번째 열의 새 퀸이 기존 퀸들과 충돌하지 않는 배치만 필터링합니다.
+
+이를 latexmath:[n \times n] 체스판에 대해 일반화한 ``queens`` 함수의 뼈대는 다음과 같습니다.
+
+[source,lean]
+----
+abbrev Position := Nat × Nat
+abbrev Board := List Position
+
+def queens (boardSize : Nat) : List Board :=
+  let rec queenCols : Nat → List Board
+    | 0 => [emptyBoard]
+    | k + 1 =>
+        List.filter (fun positions => isSafe (k + 1) positions)
+          (flatmap (fun restOfQueens =>
+            List.map (fun newRow =>
+              adjoinPosition newRow (k + 1) restOfQueens)
+              (enumerateInterval 1 boardSize))
+            (queenCols k))
+  queenCols boardSize
+----
+
+``emptyBoard``, ``adjoinPosition``, 그리고 latexmath:[k]번째 열의 퀸이 안전한지 검사하는 ``isSafe``를 구현하여 ``queens`` 프로그램을 완성하시오.
+
+[.exercise]
+===== 연습문제 2.43
+Louis Reasoner는 연습문제 2.42를 풀다가 끔찍한 성능 저하를 겪습니다. 알고 보니 ``flatmap`` 안의 중첩 매핑 순서를 다음과 같이 뒤바꾸어 작성했습니다.
+
+[source,lean]
+----
+flatmap (fun newRow =>
+  List.map (fun restOfQueens =>
+    adjoinPosition newRow (k + 1) restOfQueens)
+    (queenCols k))
+  (enumerateInterval 1 boardSize)
+----
+
+이 순서 변경이 왜 프로그램을 극도로 느리게 만드는지 설명하시오. 연습문제 2.42의 프로그램이 8-퀸 퍼즐을 푸는 데 시간 latexmath:[T]가 걸린다고 할 때, Louis의 프로그램은 대략 얼마나 걸릴지 추정하시오.
+
+[[sec-2-2-4]]
+==== 예제: 그림 언어
+
+이 소절에서는 데이터 추상화와 폐쇄 성질의 위력을 보여 주고, 고차 함수를 본질적으로 활용하는 간단한 **그림 언어**(__picture language__)를 소개합니다. 이 언어는 이동하고 축소·확대한 요소들을 반복적으로 결합해 M. C. Escher의 목판화 “Square Limit” 같은 대칭적 패턴을 쉽게 실험할 수 있도록 설계되었습니다.footnote:[이 그림 언어는 Peter Henderson(1982)이 Escher의 “Square Limit” 같은 이미지를 구성하기 위해 만든 언어에 바탕을 두고 있습니다.] 이 언어에서 결합되는 데이터 객체는 리스트 구조가 아니라 **함수**로 표현됩니다.
+
+===== 그림 언어의 기본 요소
+
+이 그림 언어의 우아함 중 하나는 **페인터**(__painter__)라는 단 한 종류의 요소만 존재한다는 것입니다. 페인터는 지정된 평행사변형 모양의 **프레임**(__frame__)에 맞추어 이동·변형된 이미지를 그리는 객체입니다. 예를 들어 간단한 선화 인물을 그리는 원시 페인터 ``wave``와, MIT 설립자 William Barton Rogers의 초상화를 그리는 원시 페인터 ``rogers``를 생각해 봅시다.footnote:[William Barton Rogers(1804–1882)는 MIT의 설립자이자 초대 총장입니다. 지질학자이자 뛰어난 교육자였던 그는 고전 중심 교육과 좁은 직업 교육 모두를 넘어 “실용과 과학의 조화”를 추구하는 공과대학을 설립했습니다.] 같은 ``wave`` 페인터라도 정사각형 프레임, 기울어진 평행사변형 프레임, 마름모형 프레임 등 어떤 프레임을 넘겨주느냐에 따라 그림이 프레임에 맞게 자동으로 변형되어 그려집니다(<<fig-2-9>>).
+
+[[fig-2-9]]
+.서로 다른 프레임에 그려진 페인터의 개념도 (정사각형 프레임과 기울어진 평행사변형 프레임)
+[literal]
+....
+   ┌──────────┐            ╱──────────╱
+   │   \o/    │           ╱   \o/    ╱
+   │    │     │          ╱    /     ╱
+   │   / \    │         ╱   / \    ╱
+   └──────────┘        ╱──────────╱
+    정사각형 프레임       평행사변형 프레임
+....
+
+이미지를 결합하기 위해 기존 페인터로부터 새 페인터를 만드는 연산들을 사용합니다.
+
+* ``beside p1 p2``: 프레임의 왼쪽 절반에는 ``p1``을, 오른쪽 절반에는 ``p2``를 그리는 복합 페인터를 만듭니다.
+* ``below p1 p2``: 프레임의 아래쪽 절반에는 ``p1``을, 위쪽 절반에는 ``p2``를 그리는 복합 페인터를 만듭니다.
+* ``flipVert p``: ``p``의 이미지를 상하로 뒤집는 페인터를 만듭니다.
+* ``flipHoriz p``: ``p``의 이미지를 좌우로 뒤집는 페인터를 만듭니다.
+
+예를 들어 원시 페인터 ``wave``로부터 다음 두 단계를 거쳐 4개의 이미지가 결합된 ``wave4``를 만들 수 있습니다.
+
+[source,lean]
+----
+def wave2 : Painter := beside wave (flipVert wave)
+def wave4 : Painter := below wave2 wave2
+----
+
+여기서 우리는 페인터가 결합 연산에 대해 **닫혀 있다(폐쇄 성질)**는 사실을 활용하고 있습니다. 두 페인터에 ``beside``나 ``below``를 적용한 결과 역시 페인터이므로, 이를 다시 더 복잡한 페인터를 만드는 재료로 쓸 수 있습니다.
+
+또한 페인터 연산 자체가 일반 Lean 4 함수이므로, 페인터를 결합하는 패턴을 함수로 바로 추상화할 수 있습니다. 예를 들어 ``wave4``의 패턴을 ``flippedPairs``로 추상화할 수 있습니다.
+
+[source,lean]
+----
+def flippedPairs (painter : Painter) : Painter :=
+  let painter2 := beside painter (flipVert painter)
+  below painter2 painter2
+
+def wave4 : Painter := flippedPairs wave
+----
+
+재귀적인 페인터 연산도 정의할 수 있습니다. 다음 ``rightSplit``은 이미지를 오른쪽으로 계속 분할하며 분기시킵니다(<<fig-2-10>>).
+
+[source,lean]
+----
+def rightSplit (painter : Painter) : Nat → Painter
+  | 0 => painter
+  | n + 1 =>
+      let smaller := rightSplit painter n
+      beside painter (below smaller smaller)
+----
+
+[[fig-2-10]]
+.``rightSplit``(왼쪽)과 ``cornerSplit``(오른쪽)의 재귀적 배치 구조
+[literal]
+....
+   rightSplit:                   cornerSplit:
+  ┌──────┬───┬─┐                ┌───┬───┬───┬─┐
+  │      │   ├─┤                │up │up │   ├─┤
+  │      │   ├─┤                ├───┴───┼───┴─┤
+  │  P   ├───┼─┤                │       │right│
+  │      │   ├─┤                │   P   ├─────┤
+  │      │   ├─┤                │       │right│
+  └──────┴───┴─┘                └───────┴─────┘
+....
+
+위쪽으로도 함께 분기하면 균형 잡힌 ``cornerSplit`` 패턴을 얻을 수 있습니다(연습문제 2.44의 ``upSplit`` 사용).
+
+[source,lean]
+----
+def cornerSplit (painter : Painter) : Nat → Painter
+  | 0 => painter
+  | n + 1 =>
+      let up := upSplit painter n
+      let right := rightSplit painter n
+      let topLeft := beside up up
+      let bottomRight := below right right
+      let corner := cornerSplit painter n
+      beside (below painter topLeft)
+             (below bottomRight corner)
+----
+
+이제 ``cornerSplit``의 복사본 네 개를 대칭으로 배치하면 Escher의 목판화를 연상시키는 ``squareLimit`` 패턴이 완성됩니다.
+
+[source,lean]
+----
+def squareLimit (painter : Painter) (n : Nat) : Painter :=
+  let quarter := cornerSplit painter n
+  let half := beside (flipHoriz quarter) quarter
+  below (flipVert half) half
+----
+
+[.exercise]
+===== 연습문제 2.44
+``cornerSplit``에서 사용하는 함수 ``upSplit (painter : Painter) (n : Nat) : Painter``를 정의하시오. ``rightSplit``과 유사하지만 ``below``와 ``beside``의 역할이 바뀝니다.
+
+===== 고차 연산
+
+페인터를 결합하는 패턴을 추상화하는 것에서 한 걸음 더 나아가, **페인터 연산 자체를 결합하는 패턴**을 고차 함수로 추상화할 수 있습니다. ``flippedPairs``와 ``squareLimit``은 모두 페인터 복사본 네 개를 정사각형으로 배치하며, 각 위치에 적용하는 변환만 다릅니다. 이 공통 패턴을 ``squareOfFour``로 추상화해 봅시다.
+
+[source,lean]
+----
+def squareOfFour (tl tr bl br : Painter → Painter) : Painter → Painter :=
+  fun painter =>
+    let top := beside (tl painter) (tr painter)
+    let bottom := beside (bl painter) (br painter)
+    below bottom top
+----
+
+그러면 ``flippedPairs``와 ``squareLimit``은 각각 다음과 같이 간결하게 표현됩니다.footnote:[``rotate180``은 페인터를 180도 회전시키는 변환(연습문제 2.50)이며, 함수 합성 ``flipVert ∘ flipHoriz``로도 쓸 수 있습니다.]
+
+[source,lean]
+----
+def flippedPairs (painter : Painter) : Painter :=
+  let combine4 := squareOfFour id flipVert id flipVert
+  combine4 painter
+
+def squareLimit (painter : Painter) (n : Nat) : Painter :=
+  let combine4 := squareOfFour flipHoriz id rotate180 flipVert
+  combine4 (cornerSplit painter n)
+----
+
+[.exercise]
+===== 연습문제 2.45
+``rightSplit``과 ``upSplit``은 일반적인 분할 연산 ``split``의 특수한 사례로 표현할 수 있습니다. 다음과 같이 정의했을 때 기존의 ``rightSplit``과 ``upSplit``과 동일하게 동작하도록 고차 함수 ``split``을 정의하시오.
+
+[source,lean]
+----
+def rightSplit := split beside below
+def upSplit := split below beside
+----
+
+===== 프레임
+
+이제 페인터와 그 결합 연산을 구체적으로 구현하기 위해 먼저 **프레임**(__frame__)을 살펴봅시다. 하나의 프레임은 원점 벡터(``origin``)와 두 변 벡터(``edge1``, ``edge2``)라는 세 벡터로 기술됩니다(<<fig-2-11>>). 두 변이 수직이면 직사각형 프레임이 되고, 그렇지 않으면 일반적인 평행사변형 프레임이 됩니다.
+
+[[fig-2-11]]
+.원점 벡터(``origin``)와 두 변 벡터(``edge1``, ``edge2``)로 기술되는 프레임
+[literal]
+....
+                edge2
+               ▲───────┐
+              ╱       ╱
+             ╱       ╱
+     origin ●───────► edge1
+          ╱
+         ╱
+      (0,0)
+....
+
+이미지는 단위 정사각형(latexmath:[0 \le x, y \le 1]) 안의 좌표로 명세합니다. 각 프레임에는 단위 정사각형의 벡터 latexmath:[v = (x, y)]를 프레임 내부의 좌표로 사상하는 **프레임 좌표 사상**(__frame coordinate map__)이 대응됩니다.
+
+[stem]
+++++
+\text{Origin}(\text{Frame}) + x \cdot \text{Edge}_1(\text{Frame}) + y \cdot \text{Edge}_2(\text{Frame})
+++++
+
+예를 들어 ``(0, 0)``은 프레임의 원점으로, ``(1, 1)``은 대각선 반대쪽 꼭짓점으로, ``(0.5, 0.5)``는 프레임의 중심으로 사상됩니다. 프레임 좌표 사상을 생성하는 함수 ``frameCoordMap``은 다음과 같습니다.
+
+[source,lean]
+----
+def frameCoordMap (frame : Frame) : Vect → Vect :=
+  fun v =>
+    addVect (originFrame frame)
+      (addVect (scaleVect (xcorVect v) (edge1Frame frame))
+               (scaleVect (ycorVect v) (edge2Frame frame)))
+----
+
+``frameCoordMap frame``은 벡터를 받아 벡터를 반환하는 함수입니다. 예를 들어 ``frameCoordMap aFrame (makeVect 0.0 0.0)``은 ``originFrame aFrame``과 같은 벡터를 반환합니다.
+
+[.exercise]
+===== 연습문제 2.46
+원점에서 한 점으로 향하는 2차원 벡터를 ``x`` 좌표와 ``y`` 좌표의 구조체 ``Vect``(생성자 ``makeVect``, 선택자 ``xcorVect``, ``ycorVect``)로 구현하시오. 그리고 벡터 덧셈 ``addVect``, 뺄셈 ``subVect``, 스칼라 곱 ``scaleVect``를 구현하시오.
+
+[stem]
+++++
+\begin{aligned}
+(x_1, y_1) + (x_2, y_2) &= (x_1 + x_2,\; y_1 + y_2) \\
+(x_1, y_1) - (x_2, y_2) &= (x_1 - x_2,\; y_1 - y_2) \\
+s \cdot (x, y) &= (sx,\; sy)
+\end{aligned}
+++++
+
+[.exercise]
+===== 연습문제 2.47
+프레임을 표현하는 다음 두 가지 방식을 생각해 봅시다.
+
+[source,lean]
+----
+-- 표현 1: 구조체 사용
+structure Frame1 where
+  origin : Vect
+  edge1  : Vect
+  edge2  : Vect
+
+-- 표현 2: 중첩 쌍 사용
+abbrev Frame2 := Vect × (Vect × Vect)
+----
+
+각 표현에 대해 생성자 ``makeFrame``과 선택자 ``originFrame``, ``edge1Frame``, ``edge2Frame``을 구현하시오.
+
+===== 페인터
+
+페인터는 프레임을 인수로 받아 그 프레임에 맞추어 이미지를 그리는 **함수**로 표현됩니다. Lean 4에서는 화면에 선을 그리는 부수 효과(``IO``)를 수행하는 함수 타입으로 다음과 같이 정의할 수 있습니다.footnote:[순수 함수형 스타일을 선호한다면 ``abbrev Painter := Frame → List Segment``처럼 변환된 선분 리스트를 반환하는 순수 함수로 정의한 뒤, 최종 렌더링 단계에서만 ``IO``로 출력할 수도 있습니다. 두 방식 모두 아래의 모든 페인터 조합 연산과 완벽히 호환됩니다.]
+
+[source,lean]
+----
+abbrev Painter := Frame → IO Unit
+----
+
+두 점 사이에 선분을 그리는 원시 함수 ``drawLine : Vect → Vect → IO Unit``이 주어졌다고 가정하면, 단위 정사각형 좌표계로 정의된 선분 리스트로부터 선화 페인터를 생성하는 ``segmentsToPainter``를 다음과 같이 정의할 수 있습니다.
+
+[source,lean]
+----
+def segmentsToPainter (segmentList : List Segment) : Painter :=
+  fun frame =>
+    let coordMap := frameCoordMap frame
+    for segment in segmentList do
+      drawLine (coordMap (startSegment segment))
+               (coordMap (endSegment segment))
+----
+
+페인터를 함수로 표현하면 그림 언어에 강력한 추상화 장벽이 세워집니다. 선화 페인터든, 비트맵 음영 페인터(``rogers``)든, ``Frame → IO Unit`` 타입을 따르기만 하면 내부 구현과 무관하게 똑같이 결합하고 변환할 수 있습니다. 이는 2.1.3절의 프로시저적 쌍에 이은 **데이터의 프로시저적 표현**의 두 번째 핵심 사례입니다.
+
+[.exercise]
+===== 연습문제 2.48
+평면 위의 유향 선분은 시작점 벡터와 끝점 벡터의 쌍으로 표현할 수 있습니다. 연습문제 2.46의 ``Vect``를 이용해 ``structure Segment``와 생성자 ``makeSegment``, 선택자 ``startSegment``, ``endSegment``를 정의하시오.
+
+[.exercise]
+===== 연습문제 2.49
+``segmentsToPainter``를 사용하여 다음 원시 페인터들을 정의하시오.
+
+. 지정된 프레임의 외곽선을 그리는 페인터
+. 프레임의 마주 보는 꼭짓점들을 연결해 “X”자를 그리는 페인터
+. 프레임 네 변의 중점을 연결해 마름모를 그리는 페인터
+. ``wave`` 페인터
+
+===== 페인터 변환과 결합
+
+``flipVert``나 ``beside`` 같은 페인터 연산은 원래 페인터의 내부를 들여다보지 않고, **인수로 들어온 프레임을 적절히 변형한 뒤** 그 변형된 프레임을 원래 페인터에 넘겨주는 방식으로 동작합니다. 예를 들어 ``flipVert``는 그림을 뒤집는 법을 몰라도 됩니다. 단지 프레임을 상하로 뒤집어서 원래 페인터에게 건네주기만 하면 됩니다!
+
+모든 페인터 연산의 핵심은 ``transformPainter``입니다. 이 함수는 원래 페인터와 새 프레임의 원점(``origin``), 첫 번째 변의 끝점(``corner1``), 두 번째 변의 끝점(``corner2``)을 단위 정사각형 좌표로 받아 새 페인터를 만듭니다.
+
+[source,lean]
+----
+def transformPainter (painter : Painter)
+    (origin corner1 corner2 : Vect) : Painter :=
+  fun frame =>
+    let m := frameCoordMap frame
+    let newOrigin := m origin
+    painter (makeFrame newOrigin
+                       (subVect (m corner1) newOrigin)
+                       (subVect (m corner2) newOrigin))
+----
+
+이를 이용하면 이미지를 상하로 뒤집는 ``flipVert``, 오른쪽 위 사분면으로 축소하는 ``shrinkToUpperRight``, 반시계 방향으로 90도 회전시키는 ``rotate90``, 안쪽으로 찌그러뜨리는 ``squashInwards``를 모두 몇 줄로 정의할 수 있습니다.
+
+[source,lean]
+----
+def flipVert (painter : Painter) : Painter :=
+  transformPainter painter
+    (makeVect 0.0 1.0)   -- 새 원점
+    (makeVect 1.0 1.0)   -- 새 edge1의 끝점
+    (makeVect 0.0 0.0)   -- 새 edge2의 끝점
+
+def shrinkToUpperRight (painter : Painter) : Painter :=
+  transformPainter painter
+    (makeVect 0.5 0.5)
+    (makeVect 1.0 0.5)
+    (makeVect 0.5 1.0)
+
+def rotate90 (painter : Painter) : Painter :=
+  transformPainter painter
+    (makeVect 1.0 0.0)
+    (makeVect 1.0 1.0)
+    (makeVect 0.0 0.0)
+
+def squashInwards (painter : Painter) : Painter :=
+  transformPainter painter
+    (makeVect 0.0 0.0)
+    (makeVect 0.65 0.35)
+    (makeVect 0.35 0.65)
+----
+
+두 페인터를 결합하는 ``beside`` 역시 프레임 변환으로 쉽게 구현됩니다. 왼쪽 절반과 오른쪽 절반에 해당하는 변환된 페인터를 만든 뒤, 프레임이 주어지면 두 페인터를 차례대로 실행합니다.
+
+[source,lean]
+----
+def beside (painter1 painter2 : Painter) : Painter :=
+  let splitPoint := makeVect 0.5 0.0
+  let paintLeft :=
+    transformPainter painter1
+      (makeVect 0.0 0.0) splitPoint (makeVect 0.0 1.0)
+  let paintRight :=
+    transformPainter painter2
+      splitPoint (makeVect 1.0 0.0) (makeVect 0.5 1.0)
+  fun frame => do
+    paintLeft frame
+    paintRight frame
+----
+
+[.exercise]
+===== 연습문제 2.50
+페인터를 좌우로 뒤집는 ``flipHoriz``와, 반시계 방향으로 180도 및 270도 회전시키는 ``rotate180``, ``rotate270``을 정의하시오.
+
+[.exercise]
+===== 연습문제 2.51
+첫 번째 페인터를 프레임의 아래쪽에, 두 번째 페인터를 위쪽에 그리는 ``below`` 연산을 두 가지 방식으로 정의하시오. 첫째는 위의 ``beside``와 유사하게 ``transformPainter``로 직접 작성하고, 둘째는 ``beside``와 회전 연산(연습문제 2.50)만으로 정의하시오.
+
+===== 견고한 설계를 위한 언어의 계층
+
+그림 언어는 우리가 지금까지 배운 프로시저 추상화와 데이터 추상화의 핵심 아이디어를 모두 활용했습니다. 기본 데이터 추상화인 페인터는 프로시저적 표현으로 구현되어 다양한 그리기 방식을 균일하게 통합했고, 결합 연산은 폐쇄 성질을 만족해 복잡한 패턴을 손쉽게 구축했으며, 고차 함수로 결합 연산 자체의 패턴까지 추상화했습니다.
+
+여기서 우리는 프로그램 설계에 관한 또 하나의 결정적 아이디어인 **계층화 설계**(__stratified design__)를 엿볼 수 있습니다. 계층화 설계란 복잡한 시스템을 일련의 **언어 계층**으로 구조화하는 접근법입니다. 각 계층은 그 계층에서 원시 요소로 간주되는 부품들을 결합해 구성되며, 이렇게 만들어진 부품들은 바로 위 계층의 원시 요소가 됩니다.
+
+우리의 그림 언어에서도 가장 낮은 계층에는 점과 선분으로 원시 페인터를 만드는 언어가 있고, 중간 계층에는 ``beside``, ``below``, ``cornerSplit`` 같은 기하학적 결합기가 있으며, 최상위 계층에는 ``squareOfFour``처럼 결합기 자체를 조작하는 고차 언어가 놓여 있습니다.
+
+계층화 설계는 프로그램을 **견고하게**(__robust__) 만듭니다. 즉, 명세의 작은 변경이 프로그램에서도 그에 상응하는 작은 변경만으로 해결되도록 합니다. ``wave``의 세부 모양을 바꾸고 싶으면 최하위 계층만 수정하면 되고, ``cornerSplit``의 복제 방식을 바꾸고 싶으면 중간 계층만, ``squareLimit``의 대칭 배치를 바꾸고 싶으면 최상위 계층만 수정하면 됩니다.
+
+[.exercise]
+===== 연습문제 2.52
+위에서 설명한 각 계층에서 작업하여 ``wave``의 ``squareLimit`` 결과를 다음과 같이 변경해 보시오.
+
+. 연습문제 2.49의 원시 ``wave`` 페인터에 몇 개의 선분을 추가하시오(예: 웃는 얼굴 추가).
+. ``cornerSplit``이 구성하는 패턴을 바꾸시오(예: ``upSplit``과 ``rightSplit`` 이미지를 두 개 대신 하나만 사용).
+. ``squareOfFour``를 사용하는 ``squareLimit``을 수정하여 네 모서리를 다른 패턴으로 조립하시오(예: 큰 인물이 정사각형의 바깥쪽을 바라보도록 배치).

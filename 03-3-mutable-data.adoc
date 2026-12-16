@@ -1,0 +1,1062 @@
+[[sec-3-3]]
+=== 가변 데이터로 모델링하기
+
+2장에서는 여러 측면을 지닌 현실 세계의 대상을 모델링하기 위해 복합 데이터를 다루었습니다. 그때 배운 데이터 추상화의 규율에 따르면, 데이터 구조는 객체를 생성하는 **생성자(constructor)**와 구성 요소를 꺼내는 **선택자(selector)**로 정의되었습니다. 하지만 이제 우리는 2장에서 다루지 않았던 데이터의 또 다른 측면을 알고 있습니다. 시간에 따라 상태가 변하는 객체들의 시스템을 모델링하려면, 복합 데이터 객체를 만들고 읽는 것뿐만 아니라 **수정할 수 있어야** 합니다. 이를 위해 생성자와 선택자에 더해 데이터 객체의 내용을 바꾸는 연산인 **변경자(mutator)**를 데이터 추상화에 포함시킵니다. 예를 들어 은행 계좌 데이터 구조에는 계좌의 잔액을 새 값으로 바꾸는 ``setBalance!`` 같은 변경자가 필요할 것입니다. 이처럼 변경자가 정의된 데이터 객체를 **가변 데이터 객체(mutable data objects)**라고 합니다.
+
+2장에서는 복합 데이터를 엮는 범용 "접착제"로 쌍(pair)을 도입했습니다. 이 절에서는 쌍에 대한 기본 변경자를 정의함으로써, 2.2절의 순차열과 트리를 넘어 큐(queue), 테이블(table), 디지털 회로 시뮬레이터, 제약 전파 네트워크 같은 다채로운 가변 데이터 구조와 시뮬레이션을 구축해 보겠습니다.
+
+==== 가변 리스트 구조
+
+불변 리스트와 쌍의 기본 연산(``cons``, ``head``, ``tail``)만으로는 리스트 구조를 만들거나 읽을 수만 있을 뿐, 이미 만들어진 구조를 제자리에서 수정할 수는 없습니다. 리스트 구조를 수정하려면 쌍의 앞쪽(``car``) 포인터를 바꾸는 ``setCar!``과 뒤쪽(``cdr``) 포인터를 바꾸는 ``setCdr!``이 필요합니다.
+
+순수 함수형 언어인 Lean 4에서 순환(cycle)과 구조 공유(sharing)를 포함한 범용 가변 쌍을 안전하게 모델링하는 가장 투명한 방법은, 힙(heap) 메모리를 ``IO.Ref (Array (MVal × MVal))``로 명시적으로 표현하고 각 쌍을 힙 주소(``Nat``)로 가리키는 것입니다.footnote:[Lean 4의 귀납 타입(``inductive``)은 건전성(soundness)을 보장하기 위해 ``IO.Ref``를 거친 자기 재귀를 허용하지 않습니다. 힙 배열과 주소(``Nat``)를 사용하면 포인터 동일성, 구조 공유, 순환 리스트까지 100% 안전한 Lean 4 코드로 구현할 수 있으며, 5.3절의 메모리 모델과도 자연스럽게 이어집니다.]
+
+[source,lean]
+----
+inductive MVal where
+  | nil
+  | sym (s : String)
+  | num (n : Int)
+  | pair (addr : Nat)
+  deriving Repr, BEq
+
+structure Heap where
+  cells : IO.Ref (Array (MVal × MVal))
+
+def Heap.new : IO Heap := do
+  return { cells := ← IO.mkRef #[] }
+
+def Heap.cons (h : Heap) (a d : MVal) : IO MVal := do
+  let arr ← h.cells.get
+  let addr := arr.size
+  h.cells.set (arr.push (a, d))
+  return .pair addr
+
+def Heap.car (h : Heap) : MVal → IO MVal
+  | .pair addr => do return (← h.cells.get)[addr]!.1
+  | _ => throw (IO.userError "car: 쌍이 아닙니다")
+
+def Heap.cdr (h : Heap) : MVal → IO MVal
+  | .pair addr => do return (← h.cells.get)[addr]!.2
+  | _ => throw (IO.userError "cdr: 쌍이 아닙니다")
+
+def Heap.setCar! (h : Heap) (p newCar : MVal) : IO Unit :=
+  match p with
+  | .pair addr => h.cells.modify fun arr =>
+      let (_, d) := arr[addr]!
+      arr.set! addr (newCar, d)
+  | _ => throw (IO.userError "setCar!: 쌍이 아닙니다")
+
+def Heap.setCdr! (h : Heap) (p newCdr : MVal) : IO Unit :=
+  match p with
+  | .pair addr => h.cells.modify fun arr =>
+      let (a, _) := arr[addr]!
+      arr.set! addr (a, newCdr)
+  | _ => throw (IO.userError "setCdr!: 쌍이 아닙니다")
+----
+
+예를 들어 ``x``가 리스트 ``((a b) c d)``를, ``y``가 리스트 ``(e f)``를 가리킨다고 합시다(그림 3.12).
+
+.그림 3.12: 리스트 ``x`` = ``((a b) c d)``와 ``y`` = ``(e f)``
+[literal]
+----
+x ──▶ [●|●] ──▶ [●|●] ──▶ [●|/]
+       │         │         │
+       ▼         ▼         ▼
+      [●|●]──▶[●|/]  c     d
+       │       │
+       ▼       ▼
+       a       b
+
+y ──▶ [●|●] ──▶ [●|/]
+       │         │
+       ▼         ▼
+       e         f
+----
+
+이제 ``h.setCar! x y``를 실행하면 ``x``가 가리키는 첫 번째 쌍의 ``car`` 포인터가 ``y``로 교체됩니다(그림 3.13). 그 결과 ``x``는 ``((e f) c d)``로 바뀌며, 원래 ``car``가 가리키던 ``(a b)`` 쌍들은 더 이상 접근할 수 없는 구조로 떨어져 나갑니다.footnote:[이처럼 리스트 변경 연산은 어디서도 도달할 수 없는 "쓰레기(garbage)" 메모리를 만들어 낼 수 있습니다. 5.3.2절에서는 불필요해진 쌍의 메모리를 찾아 회수하는 **가비지 컬렉터(garbage collector)**를 다룹니다.]
+
+.그림 3.13: ``h.setCar! x y``의 효과
+[literal]
+----
+x ──▶ [●|●] ──▶ [●|●] ──▶ [●|/]       (떨어져 나감: [a|●]──▶[b|/])
+       │         │         │
+       ▼         ▼         ▼
+y ──▶ [●|●]──▶[●|/]  c     d
+       │       │
+       ▼       ▼
+       e       f
+----
+
+이를 ``let z ← h.cons y (← h.cdr x)``와 비교해 보십시오(그림 3.14). ``cons``는 새로운 쌍을 할당하므로 ``x``는 전혀 수정되지 않습니다.
+
+.그림 3.14: ``let z ← h.cons y (← h.cdr x)``의 효과
+[literal]
+----
+z ──▶ [●|●]────────┐
+       │           ▼
+y ──▶ [e|●]──▶[f|/]  [c|●] ──▶ [d|/]
+                       ▲
+x ──▶ [●|●]────────────┘
+       │
+       ▼
+      [a|●]──▶[b|/]
+----
+
+``h.setCdr! x y``는 비슷하게 ``x``의 ``cdr`` 포인터를 ``y``로 바꿉니다(그림 3.15). 이제 ``x``는 ``((a b) e f)``가 되고, 원래 뒤쪽의 ``(c d)``는 떨어져 나갑니다.
+
+.그림 3.15: ``h.setCdr! x y``의 효과
+[literal]
+----
+x ──▶ [●|●]────────────────┐          (떨어져 나감: [c|●]──▶[d|/])
+       │                   ▼
+       ▼            y ──▶ [e|●] ──▶ [f|/]
+      [a|●]──▶[b|/]
+----
+
+===== 연습문제 3.12
+
+2.2.1절의 ``append``는 새 쌍을 차례로 생성해 두 리스트를 이어 붙입니다. 반면 ``append!``은 변경자로서, 첫 번째 리스트 ``x``의 마지막 쌍을 찾아 그 ``cdr``을 ``y``로 직접 연결합니다.
+
+[source,lean]
+----
+partial def Heap.lastPair (h : Heap) (x : MVal) : IO MVal := do
+  let d ← h.cdr x
+  if d == .nil then return x else h.lastPair d
+
+def Heap.append! (h : Heap) (x y : MVal) : IO MVal := do
+  let lp ← h.lastPair x
+  h.setCdr! lp y
+  return x
+----
+
+``x``를 ``(a b)``, ``y``를 ``(c d)``로 생성한 뒤, 먼저 불변 ``append x y``를 실행하고 ``h.cdr x``를 출력했을 때와, 이어서 ``h.append! x y``를 실행하고 ``h.cdr x``를 출력했을 때의 결과는 각각 무엇인가요? 박스-포인터 다이어그램을 그려 설명하십시오.
+
+===== 연습문제 3.13
+
+다음 ``makeCycle`` 함수는 ``x``의 마지막 쌍의 ``cdr``이 ``x`` 자신을 가리키도록 만듭니다.
+
+[source,lean]
+----
+def Heap.makeCycle (h : Heap) (x : MVal) : IO MVal := do
+  let lp ← h.lastPair x
+  h.setCdr! lp x
+  return x
+----
+
+``(a b c)``에 ``makeCycle``을 적용해 만든 구조 ``z``의 박스-포인터 다이어그램을 그리십시오. 이때 ``h.lastPair z``를 호출하면 어떤 일이 일어날까요?
+
+===== 연습문제 3.14
+
+다음 ``mystery`` 함수는 겉보기에는 수수께끼 같지만 매우 유용합니다.
+
+[source,lean]
+----
+partial def Heap.mystery (h : Heap) (x : MVal) : IO MVal := do
+  let rec loop (curr prev : MVal) : IO MVal := do
+    if curr == .nil then return prev
+    else
+      let temp ← h.cdr curr
+      h.setCdr! curr prev
+      loop temp curr
+  loop x .nil
+----
+
+``mystery``는 일반적으로 어떤 일을 하는 함수인가요? ``v``가 ``(a b c d)``일 때 ``let w ← h.mystery v``를 실행한 직후 ``v``와 ``w``의 박스-포인터 다이어그램과 출력값을 각각 구하십시오.
+
+===== 공유와 정체성
+
+3.1.3절에서 제기한 "동일성"과 "변화"의 문제는 서로 다른 데이터 객체들이 개별 쌍을 **공유(share)**할 때 실제로 표면화됩니다. 다음 두 구조 ``z1``과 ``z2``를 비교해 봅시다.
+
+[source,lean]
+----
+-- x = (a b)
+-- z1 ← h.cons x x
+-- z2 ← h.cons (← h.mkList [.sym "a", .sym "b"])
+--             (← h.mkList [.sym "a", .sym "b"])
+----
+
+.그림 3.16: ``z1 = cons x x`` (쌍을 공유함)
+[literal]
+----
+z1 ──▶ [●|●]
+        │ │
+        ▼ ▼
+x  ──▶ [a|●] ──▶ [b|/]
+----
+
+.그림 3.17: ``z2 = cons (a b) (a b)`` (서로 다른 쌍)
+[literal]
+----
+z2 ──▶ [●|●] ──▶ [a|●] ──▶ [b|/]
+        │
+        ▼
+       [a|●] ──▶ [b|/]
+----
+
+리스트의 값만 놓고 보면 ``z1``과 ``z2``는 모두 ``((a b) a b)``입니다. 불변 연산만 쓴다면 공유 여부는 결코 드러나지 않습니다. 그러나 첫 번째 원소의 ``car``을 ``"wow"``로 바꾸는 변경자 ``setToWow!``를 적용하면 극명한 차이가 드러납니다.
+
+[source,lean]
+----
+def Heap.setToWow! (h : Heap) (x : MVal) : IO MVal := do
+  h.setCar! (← h.car x) (.sym "wow")
+  return x
+----
+
+* ``h.setToWow! z1``의 결과는 ``((wow b) wow b)``입니다. ``z1``의 ``car``와 ``cdr``가 같은 쌍 ``x``를 공유하므로 한쪽을 바꾸면 다른 쪽도 함께 바뀝니다.
+* ``h.setToWow! z2``의 결과는 ``((wow b) a b)``입니다. ``car``와 ``cdr``가 별개의 쌍이기 때문입니다.
+
+두 변수가 **정확히 같은 쌍(같은 메모리 주소)**을 가리키는지 확인하려면 포인터 동일성(``(← h.car z1) == (← h.cdr z1)``, 즉 ``MVal.pair addr``의 주소 비교)을 검사하면 됩니다. ``z1``에서는 참이고 ``z2``에서는 거짓입니다. 구조 공유는 강력한 데이터 구조를 만드는 도구가 되기도 하지만, 의도치 않은 부수 효과를 일으킬 위험도 크므로 변경자는 항상 신중하게 사용해야 합니다.
+
+===== 연습문제 3.15
+
+위 ``z1``과 ``z2``에 ``setToWow!``를 적용한 뒤의 박스-포인터 다이어그램을 각각 그리십시오.
+
+===== 연습문제 3.16
+
+벤 비트디들(Ben Bitdiddle)은 리스트 구조에 포함된 쌍의 개수를 세는 함수를 다음과 같이 작성했습니다.
+
+[source,lean]
+----
+partial def Heap.countPairsWrong (h : Heap) : MVal → IO Nat
+  | p@(.pair _) => do
+      return (← h.countPairsWrong (← h.car p)) +
+             (← h.countPairsWrong (← h.cdr p)) + 1
+  | _ => return 0
+----
+
+이 함수가 잘못되었음을 보이십시오. 특히 정확히 3개의 쌍으로만 이루어져 있으면서도 ``countPairsWrong``이 3을 반환하는 구조, 4를 반환하는 구조, 7을 반환하는 구조, 그리고 영원히 종료하지 않는 구조의 박스-포인터 다이어그램을 각각 그리십시오.
+
+===== 연습문제 3.17
+
+연습문제 3.16의 ``countPairs``를 올바르게 고쳐서, 임의의 구조에 포함된 **서로 다른 쌍의 개수**를 정확히 세는 함수를 작성하십시오. (힌트: 이미 방문한 쌍의 주소 ``addr : Nat``를 보조 리스트나 집합에 기록하며 순회하십시오.)
+
+===== 연습문제 3.18
+
+주어진 리스트를 ``cdr`` 방향으로 따라갈 때 순환(cycle)이 존재하는지 판별하는 함수 ``hasCycle : Heap → MVal → IO Bool``을 작성하십시오.
+
+===== 연습문제 3.19
+
+연습문제 3.18을 **상수 공간 latexmath:[O(1)]**만 사용하는 알고리즘(예: 플로이드의 토끼와 거북이 알고리즘)으로 다시 작성하십시오.
+
+===== 변경은 곧 대입이다
+
+2.1.3절에서 쌍을 순수하게 프로시저(함수)만으로 구현할 수 있음을 보았습니다. 가변 쌍 역시 마찬가지로, 국소 상태(``IO.Ref``)와 클로저만으로 구현할 수 있습니다.
+
+[source,lean]
+----
+structure MPair (α β : Type) where
+  getCar : IO α
+  getCdr : IO β
+  setCar : α → IO Unit
+  setCdr : β → IO Unit
+
+def makeMPair {α β : Type} (x : α) (y : β) : IO (MPair α β) := do
+  let rx ← IO.mkRef x
+  let ry ← IO.mkRef y
+  return {
+    getCar := rx.get
+    getCdr := ry.get
+    setCar := rx.set
+    setCdr := ry.set
+  }
+----
+
+이론적으로 가변 데이터의 행동을 설명하는 데 필요한 것은 대입(가변 상태)뿐입니다. 언어에 대입을 허용하는 순간 가변 데이터 구조의 모든 쟁점이 함께 따라옵니다.footnote:[반대로 구현 관점에서 보면 대입 역시 환경이라는 가변 데이터 구조를 수정하는 연산입니다. 따라서 대입과 데이터 변경은 서로를 구현할 수 있는 동등한 표현력을 가집니다.]
+
+===== 연습문제 3.20
+
+위 ``makeMPair``와 같은 프로시저 기반 가변 쌍을 사용해 ``x ← makeMPair 1 2``, ``z ← makeMPair x x``, ``(← z.getCdr).setCar 17``, ``x.getCar``를 차례로 실행할 때의 환경 다이어그램을 그리십시오(연습문제 3.11과 비교해 보십시오).
+
+==== 큐 표현하기
+
+변경자 ``setCar!``과 ``setCdr!``을 사용하면 불변 리스트만으로는 효율적으로 만들기 어려운 데이터 구조를 구성할 수 있습니다. 먼저 **큐(queue)**를 살펴봅시다.
+
+큐는 한쪽 끝(**뒤, rear**)에서 원소를 삽입하고 반대쪽 끝(**앞, front**)에서 원소를 삭제하는 순차열입니다. 먼저 들어온 원소가 먼저 나가므로 **FIFO(First In, First Out)** 버퍼라고도 합니다. 그림 3.18은 빈 큐에 대한 일련의 연산 결과를 보여 줍니다.
+
+.그림 3.18: 큐의 연산 흐름
+[literal]
+----
+연산                  결과 큐 내용
+─────────────────────────────────
+q ← makeQueue         []
+insertQueue! q 'a'    [a]
+insertQueue! q 'b'    [a, b]
+deleteQueue! q        [b]
+insertQueue! q 'c'    [b, c]
+insertQueue! q 'd'    [b, c, d]
+deleteQueue! q        [c, d]
+----
+
+데이터 추상화 관점에서 큐는 다음 연산들로 규정됩니다.
+
+* 생성자: ``makeQueue`` — 빈 큐를 생성합니다.
+* 선택자: ``isEmptyQueue q`` — 큐가 비어 있는지 검사합니다. ``frontQueue q`` — 큐 맨 앞의 원소를 반환합니다(비어 있으면 오류).
+* 변경자: ``insertQueue! q item`` — 큐의 맨 뒤에 원소를 삽입합니다. ``deleteQueue! q`` — 큐의 맨 앞 원소를 제거합니다(비어 있으면 오류).
+
+일반 단일 연결 리스트로 큐를 표현하면 맨 뒤에 원소를 삽입할 때마다 리스트 끝까지 탐색해야 하므로 latexmath:[O(n)] 단계가 걸립니다. 이 단점을 극복해 모든 연산을 **latexmath:[O(1)]**에 수행하려면, 리스트의 첫 번째 쌍을 가리키는 ``frontPtr``와 **마지막 쌍을 가리키는 ``rearPtr``** 두 포인터를 함께 유지하면 됩니다(그림 3.19).
+
+.그림 3.19: ``frontPtr``와 ``rearPtr`` 두 포인터로 표현한 큐
+[literal]
+----
+q ──▶ ┌──────────┬──────────┐
+      │ frontPtr │ rearPtr  │
+      └────┬─────┴────┬─────┘
+           │          └───────────────────┐
+           ▼                              ▼
+         [a|●] ──────▶ [b|●] ──────▶ [c|/]
+----
+
+그림 3.20과 3.21은 각각 ``insertQueue! q 'd'``와 ``deleteQueue! q``의 포인터 변화를 보여 줍니다.
+
+.그림 3.20: ``insertQueue! q 'd'`` 실행 결과
+[literal]
+----
+q ──▶ ┌──────────┬──────────┐
+      │ frontPtr │ rearPtr  │
+      └────┬─────┴────┬─────┘
+           │          └──────────────────────────────┐
+           ▼                                         ▼
+         [a|●] ──────▶ [b|●] ──────▶ [c|●] ──────▶ [d|/]
+----
+
+.그림 3.21: ``deleteQueue! q`` 실행 결과
+[literal]
+----
+q ──▶ ┌──────────┬──────────┐
+      │ frontPtr │ rearPtr  │
+      └────┬─────┴────┬─────┘
+           │          └──────────────────────────────┐
+           │                                         ▼
+  (제거됨: [a|●]──▶) [b|●] ──────▶ [c|●] ──────▶ [d|/]
+           ▲
+           └─────────┘
+----
+
+앞서 만든 ``Heap``을 이용하면 ``frontPtr``와 ``rearPtr`` 기반의 latexmath:[O(1)] 큐를 Lean 4로 그대로 구현할 수 있습니다.footnote:[마지막 원소를 삭제하면 ``frontPtr``가 ``.nil``이 되어 빈 큐로 인식되므로, ``rearPtr``가 삭제된 원소를 여전히 가리키고 있더라도 ``isEmptyQueue``가 ``frontPtr``만 확인하기 때문에 문제가 없습니다.]
+
+[source,lean]
+----
+structure MQueue where
+  heap     : Heap
+  frontPtr : IO.Ref MVal
+  rearPtr  : IO.Ref MVal
+
+def makeMQueue (h : Heap) : IO MQueue := do
+  return { heap := h, frontPtr := ← IO.mkRef .nil, rearPtr := ← IO.mkRef .nil }
+
+def MQueue.isEmpty (q : MQueue) : IO Bool := do
+  return (← q.frontPtr.get) == .nil
+
+def MQueue.front (q : MQueue) : IO MVal := do
+  if ← q.isEmpty then throw (IO.userError "front: 빈 큐입니다")
+  else q.heap.car (← q.frontPtr.get)
+
+def MQueue.insert! (q : MQueue) (item : MVal) : IO Unit := do
+  let newPair ← q.heap.cons item .nil
+  if ← q.isEmpty then
+    q.frontPtr.set newPair
+    q.rearPtr.set newPair
+  else
+    q.heap.setCdr! (← q.rearPtr.get) newPair
+    q.rearPtr.set newPair
+
+def MQueue.delete! (q : MQueue) : IO Unit := do
+  if ← q.isEmpty then throw (IO.userError "delete!: 빈 큐입니다")
+  else
+    let next ← q.heap.cdr (← q.frontPtr.get)
+    q.frontPtr.set next
+----
+
+[TIP]
+====
+**Lean 4에서 범용 타입 ``α``를 담는 실용적 ``Queue α``**: 시뮬레이터의 아젠다(3.3.4절)처럼 임의의 타입 ``α``(예: ``IO Unit`` 동작)를 큐에 담을 때는, Lean 4에서는 두 개의 불변 리스트 ``front``와 ``rear``를 ``IO.Ref``에 담아 관리하는 방식(amortized latexmath:[O(1)])이 타입 안전하고 간결합니다.
+
+[source,lean]
+----
+structure Queue (α : Type) where
+  front : IO.Ref (List α)
+  rear  : IO.Ref (List α)
+
+def Queue.new {α : Type} : IO (Queue α) := do
+  return { front := ← IO.mkRef [], rear := ← IO.mkRef [] }
+
+def Queue.isEmpty {α : Type} (q : Queue α) : IO Bool := do
+  return (← q.front.get).isEmpty && (← q.rear.get).isEmpty
+
+def Queue.enqueue {α : Type} (q : Queue α) (x : α) : IO Unit :=
+  q.rear.modify (x :: ·)
+
+def Queue.peek? {α : Type} (q : Queue α) : IO (Option α) := do
+  match ← q.front.get with
+  | x :: _ => return some x
+  | [] =>
+    let rev := (← q.rear.get).reverse
+    q.front.set rev
+    q.rear.set []
+    return rev.head?
+
+def Queue.dequeue? {α : Type} (q : Queue α) : IO (Option α) := do
+  let _ ← q.peek?
+  match ← q.front.get with
+  | x :: xs => q.front.set xs; return some x
+  | [] => return none
+----
+====
+
+===== 연습문제 3.21
+
+벤 비트디들이 ``frontPtr``와 ``rearPtr`` 쌍으로 만든 큐를 테스트하며 ``a``, ``b``를 넣고 둘 다 삭제했더니, 원시 쌍 출력기가 ``(() b)``를 출력하는 것을 보고 "마지막 원소 ``b``가 아직 남아 있다!"고 불평했습니다. 에바 루 에이터(Eva Lu Ator)는 이것이 큐의 버그가 아니라 출력기가 큐 표현을 이해하지 못해서 생긴 오해라고 설명합니다. 그 이유를 설명하고, ``MQueue``의 원소들을 올바르게 순서대로 출력하는 ``printQueue`` 함수를 작성하십시오.
+
+===== 연습문제 3.22
+
+``frontPtr``와 ``rearPtr``를 구조체 필드 대신 국소 상태 변수로 캡슐화하여, 메시지 패싱 방식의 클로저 객체로 큐를 구현하는 ``makeDispatchQueue``를 작성하십시오.
+
+===== 연습문제 3.23
+
+**덱(deque, double-ended queue)**은 앞(front)과 뒤(rear) 양쪽 끝에서 모두 원소의 삽입과 삭제가 가능한 순차열입니다. ``makeDeque``, ``isEmptyDeque``, ``frontDeque``, ``rearDeque``, ``frontInsertDeque!``, ``rearInsertDeque!``, ``frontDeleteDeque!``, ``rearDeleteDeque!`` 연산을 모두 latexmath:[O(1)]에 수행하는 덱을 설계하고 구현하십시오. (힌트: 이중 연결 노드나 순환 버퍼를 활용해 보십시오.)
+
+==== 테이블 표현하기
+
+2.4.3절의 데이터 주도 프로그래밍에서는 두 개의 키로 정보를 저장하고 조회하는 2차원 테이블을 사용했습니다. 이제 가변 데이터를 이용해 1차원 및 2차원 테이블을 직접 구현해 봅시다.
+
+1차원 테이블은 키와 값의 쌍(레코드)들로 이루어진 연결 리스트이며, 새 레코드를 맨 앞에 끼워 넣을 수 있도록 더미 헤더 ``*table*``을 둔 **헤더 리스트(headed list)**로 표현할 수 있습니다(그림 3.22).
+
+.그림 3.22: 헤더 리스트로 표현한 1차원 테이블 (``a: 1, b: 2, c: 3``)
+[literal]
+----
+table ──▶ [*table*|●] ──▶ [●|●] ──▶ [●|●] ──▶ [●|/]
+                           │         │         │
+                           ▼         ▼         ▼
+                          [a|1]     [b|2]     [c|3]
+----
+
+Lean 4에서는 헤더 역할을 ``IO.Ref (List (κ × IO.Ref ν))``로 깔끔하게 표현할 수 있습니다. 각 레코드의 값도 ``IO.Ref ν``로 감싸면 키가 이미 존재할 때 리스트 전체를 복사하지 않고 해당 레코드의 값만 제자리에서 갱신할 수 있습니다.
+
+[source,lean]
+----
+structure Table1D (κ ν : Type) where
+  records : IO.Ref (List (κ × IO.Ref ν))
+
+def Table1D.new {κ ν : Type} : IO (Table1D κ ν) := do
+  return { records := ← IO.mkRef [] }
+
+def Table1D.lookup {κ ν : Type} [BEq κ] (t : Table1D κ ν) (key : κ) : IO (Option ν) := do
+  match (← t.records.get).find? (fun (k, _) => k == key) with
+  | some (_, ref) => return some (← ref.get)
+  | none => return none
+
+def Table1D.insert! {κ ν : Type} [BEq κ] (t : Table1D κ ν) (key : κ) (val : ν) : IO Unit := do
+  match (← t.records.get).find? (fun (k, _) => k == key) with
+  | some (_, ref) => ref.set val
+  | none =>
+    let ref ← IO.mkRef val
+    t.records.modify fun rs => (key, ref) :: rs
+----
+
+===== 2차원 테이블
+
+2차원 테이블에서는 각 값이 두 개의 키 ``key1``, ``key2``로 색인됩니다. 이는 첫 번째 키가 **하위 테이블(subtable)**을 가리키는 1차원 테이블로 자연스럽게 구성할 수 있습니다(그림 3.23).
+
+.그림 3.23: 2차원 테이블 (``math: {+:43, -:45, *:42}``, ``letters: {a:97, b:98}``)
+[literal]
+----
+table ──▶ [*table*|●] ──▶ [●|●] ──────────────────────────▶ [●|/]
+                           │                                 │
+                           ▼                                 ▼
+                         [math|●] ──▶ [+|43] ──▶ [-|45]    [letters|●] ──▶ [a|97] ──▶ [b|98]
+                                                   └▶ [*|42]
+----
+
+Lean 4에서는 앞서 정의한 ``Table1D``를 중첩해 2차원 테이블을 간결하게 구현할 수 있습니다.
+
+[source,lean]
+----
+structure Table2D (κ₁ κ₂ ν : Type) where
+  outer : Table1D κ₁ (Table1D κ₂ ν)
+
+def Table2D.new {κ₁ κ₂ ν : Type} : IO (Table2D κ₁ κ₂ ν) := do
+  return { outer := ← Table1D.new }
+
+def Table2D.lookup {κ₁ κ₂ ν : Type} [BEq κ₁] [BEq κ₂]
+    (t : Table2D κ₁ κ₂ ν) (k1 : κ₁) (k2 : κ₂) : IO (Option ν) := do
+  match ← t.outer.lookup k1 with
+  | some sub => sub.lookup k2
+  | none => return none
+
+def Table2D.insert! {κ₁ κ₂ ν : Type} [BEq κ₁] [BEq κ₂]
+    (t : Table2D κ₁ κ₂ ν) (k1 : κ₁) (k2 : κ₂) (val : ν) : IO Unit := do
+  match ← t.outer.lookup k1 with
+  | some sub => sub.insert! k2 val
+  | none =>
+    let sub ← Table1D.new
+    sub.insert! k2 val
+    t.outer.insert! k1 sub
+----
+
+===== 국소 테이블 생성하기
+
+3.1.1절의 은행 계좌처럼, 내부 테이블을 국소 상태로 숨기고 ``lookup``과 ``insert!`` 연산을 제공하는 객체로 캡슐화하면 2.4.3절의 ``get``/``put`` 인터페이스를 그대로 구현할 수 있습니다.
+
+[source,lean]
+----
+structure LocalTable2D (κ₁ κ₂ ν : Type) where
+  lookup  : κ₁ → κ₂ → IO (Option ν)
+  insert! : κ₁ → κ₂ → ν → IO Unit
+
+def makeLocalTable2D {κ₁ κ₂ ν : Type} [BEq κ₁] [BEq κ₂]
+    : IO (LocalTable2D κ₁ κ₂ ν) := do
+  let tbl ← Table2D.new
+  return {
+    lookup  := tbl.lookup
+    insert! := tbl.insert!
+  }
+----
+
+실제 대규모 응용에서는 선형 탐색(latexmath:[O(n)]) 대신 Lean 4 표준 라이브러리의 ``Std.HashMap``을 ``IO.Ref`` 안에 넣어 평균 latexmath:[O(1)]에 조회와 삽입을 수행할 수 있습니다.
+
+===== 연습문제 3.24
+
+위 테이블 구현에서는 키의 동등성을 ``BEq``(``==``)로 검사했습니다. 그러나 부동소수점 키처럼 일정 오차 범위 이내이면 같은 키로 취급해야 하는 경우도 있습니다. 사용자 정의 동등성 술어 ``sameKey : κ → κ → Bool``을 인수로 받아 동작하는 ``makeTableWithEq``를 설계하십시오.
+
+===== 연습문제 3.25
+
+1차원 및 2차원 테이블을 일반화하여, 임의 길이의 키 리스트 ``List κ``로 값을 저장하고 조회하는 다차원 테이블을 구현하십시오. 서로 다른 깊이의 키 리스트로도 값을 저장할 수 있어야 합니다.
+
+===== 연습문제 3.26
+
+큰 테이블에서 선형 탐색의 비효율을 줄이기 위해, 키에 순서 관계(``Ord κ``)가 주어졌을 때 2.3.3절의 이진 탐색 트리로 ``(키, 값)`` 레코드를 조직하는 가변 테이블을 설계하고 설명하십시오.
+
+===== 연습문제 3.27
+
+**메모이제이션(memoization)**(또는 테이블화, tabulation)은 함수가 이미 계산한 결과를 국소 테이블에 기록해 두고, 같은 인수로 다시 호출되면 재계산 없이 저장된 값을 즉시 돌려주는 기법입니다. 1.2.2절의 지수 시간 피보나치 함수를 메모이제이션하면 선형 시간 latexmath:[O(n)]에 계산할 수 있습니다.
+
+[source,lean]
+----
+def memoize {α β : Type} [BEq α] (f : α → IO β) : IO (α → IO β) := do
+  let table ← Table1D.new
+  return fun x => do
+    match ← table.lookup x with
+    | some cached => return cached
+    | none =>
+      let res ← f x
+      table.insert! x res
+      return res
+----
+
+1. ``memoFib``가 latexmath:[n]번째 피보나치 수를 latexmath:[O(n)] 단계에 계산하는 이유를 환경 다이어그램을 그려 설명하십시오.
+2. 단순히 ``memoize fib``(원래 재귀 ``fib``를 그대로 넘기는 경우)로 정의해도 같은 성능 향상을 얻을 수 있을까요? 그 이유를 설명하십시오.
+
+==== 디지털 회로 시뮬레이터
+
+컴퓨터처럼 복잡한 디지털 시스템을 설계하는 일은 중요한 공학 활동입니다. 디지털 시스템은 단순한 소자들을 서로 연결하여 구성합니다. 개별 소자의 동작은 단순하지만, 이들이 엮인 네트워크는 매우 복잡한 행동을 보입니다. 이 절에서는 **사건 구동 시뮬레이션(event-driven simulation)**의 전형인 디지털 논리 회로 시뮬레이터를 설계합니다. 사건 구동 시뮬레이션에서는 어떤 동작("사건")이 미래 시점에 일어날 또 다른 사건들을 유발하고, 그 사건들이 다시 연쇄적으로 후속 사건을 일으킵니다.
+
+회로의 계산 모델은 실제 회로의 기본 부품에 대응하는 객체들로 이루어집니다. **전선(wire)**은 0 또는 1의 값을 갖는 디지털 신호를 전달합니다. **함수 상자(function box)**는 입력 전선들의 신호를 받아 일정한 지연 시간(delay) 뒤에 출력 전선의 신호를 계산합니다.
+
+* **인버터(inverter)**: 입력을 반전시킵니다(0 → 1, 1 → 0). 지연 시간은 ``inverterDelay``입니다.
+* **AND 게이트(and-gate)**: 두 입력이 모두 1일 때만 1을, 그렇지 않으면 0을 출력합니다. 지연 시간은 ``andGateDelay``입니다.
+* **OR 게이트(or-gate)**: 두 입력 중 하나라도 1이면 1을, 모두 0이면 0을 출력합니다. 지연 시간은 ``orGateDelay``입니다.
+
+.그림 3.24: 디지털 논리 시뮬레이터의 기본 논리 게이트
+[literal]
+----
+       ┌────┐               ┌─────┐               ┌─────┐
+ A ───▶│NOT ├○──▶ out   A ─▶│     │           A ─▶│     │
+       └────┘               │ AND ├──▶ out        │ OR  ├──▶ out
+  (inverter)            B ─▶│     │           B ─▶│     │
+                            └─────┘               └─────┘
+----
+
+기본 게이트의 출력을 다른 게이트의 입력에 연결하면 더 복잡한 회로를 만들 수 있습니다. 예를 들어 그림 3.25의 **반가산기(half-adder)**는 입력 A, B를 받아 합 비트 S와 자리올림 비트 C를 출력합니다.
+
+.그림 3.25: 반가산기(half-adder) 회로
+[literal]
+----
+ A ──┬─────────────▶┌────┐
+     │              │ OR ├─── d ───▶┌─────┐
+ B ──┼──┬──────────▶└────┘          │ AND ├───▶ S
+     │  │                        ┌─▶└─────┘
+     │  │   ┌─────┐              │
+     └──┼──▶│ AND ├─┬──▶ C       │
+        └──▶└─────┘ │            │
+                    └▶┌───┐      │
+                      │NOT├─○─ e ┘
+                      └───┘
+----
+
+반가산기 두 개와 OR 게이트 하나로 그림 3.26의 **전가산기(full-adder)**를 구성할 수 있습니다.footnote:[전가산기는 두 이진수의 같은 자리 비트 A, B와 이전 자리의 올림수 latexmath:[C_{\text{in}}]을 더해 현재 자리의 합 SUM과 다음 자리로의 올림수 latexmath:[C_{\text{out}}]을 생성합니다.]
+
+.그림 3.26: 전가산기(full-adder) 회로
+[literal]
+----
+ A ──────────────────────────▶┌────┐
+                              │ HA ├───▶ SUM
+ B ────▶┌────┐        s ─────▶│    ├─── c2 ──┐
+        │ HA ├────────┘       └────┘         ▼
+ C_in ─▶│    ├─── c1 ──────────────────────▶┌────┐
+        └────┘                              │ OR ├───▶ C_out
+                                            └────┘
+----
+
+이제 Lean 4로 전선, 아젠다, 기본 게이트, 그리고 반가산기·전가산기를 차례로 구현해 보겠습니다.
+
+===== 전선과 아젠다 표현하기
+
+전선(``Wire``)은 현재 신호값(``0`` 또는 ``1``)과 신호가 바뀔 때마다 호출할 동작 프로시저 목록을 국소 상태로 갖는 객체입니다. 신호가 바뀔 때 연결된 모든 장치에 변화를 전파하며, 새로운 동작을 등록할 때 초기 상태 전파를 위해 그 동작을 즉시 한 번 실행합니다(연습문제 3.31 참고).
+
+[source,lean]
+----
+structure Wire where
+  signal  : IO.Ref Nat
+  actions : IO.Ref (List (IO Unit))
+
+def makeWire : IO Wire := do
+  return { signal := ← IO.mkRef 0, actions := ← IO.mkRef [] }
+
+def Wire.getSignal (w : Wire) : IO Nat :=
+  w.signal.get
+
+def Wire.setSignal! (w : Wire) (newVal : Nat) : IO Unit := do
+  if (← w.signal.get) != newVal then
+    w.signal.set newVal
+    for act in (← w.actions.get) do
+      act
+
+def Wire.addAction! (w : Wire) (act : IO Unit) : IO Unit := do
+  w.actions.modify (act :: ·)
+  act
+----
+
+미래 시점에 실행할 동작들을 시간순으로 예약하고 관리하는 자료구조를 **아젠다(agenda)**라고 합니다. 아젠다는 현재 시뮬레이션 시각과, 시각 오름차순으로 정렬된 **시간 세그먼트(time segment)** 목록으로 구성됩니다. 각 시간 세그먼트는 시각(``Nat``)과 그 시각에 실행할 동작들의 큐(``Queue (IO Unit)``)의 쌍입니다.
+
+[source,lean]
+----
+structure TimeSegment where
+  time  : Nat
+  queue : Queue (IO Unit)
+
+structure Agenda where
+  currentTime : IO.Ref Nat
+  segments    : IO.Ref (List TimeSegment)
+
+def makeAgenda : IO Agenda := do
+  return { currentTime := ← IO.mkRef 0, segments := ← IO.mkRef [] }
+
+def Agenda.isEmpty (ag : Agenda) : IO Bool := do
+  return (← ag.segments.get).isEmpty
+
+def Agenda.getTime (ag : Agenda) : IO Nat :=
+  ag.currentTime.get
+
+def Agenda.add! (ag : Agenda) (time : Nat) (action : IO Unit) : IO Unit := do
+  let rec insertSeg : List TimeSegment → IO (List TimeSegment)
+    | [] => do
+      let q ← Queue.new
+      q.enqueue action
+      return [{ time, queue := q }]
+    | seg :: rest => do
+      if time == seg.time then
+        seg.queue.enqueue action
+        return seg :: rest
+      else if time < seg.time then
+        let q ← Queue.new
+        q.enqueue action
+        return { time, queue := q } :: seg :: rest
+      else
+        return seg :: (← insertSeg rest)
+  ag.segments.set (← insertSeg (← ag.segments.get))
+
+def Agenda.firstItem? (ag : Agenda) : IO (Option (IO Unit)) := do
+  match ← ag.segments.get with
+  | [] => return none
+  | seg :: _ =>
+    ag.currentTime.set seg.time
+    seg.queue.peek?
+
+def Agenda.removeFirst! (ag : Agenda) : IO Unit := do
+  match ← ag.segments.get with
+  | [] => return ()
+  | seg :: rest =>
+    let _ ← seg.queue.dequeue?
+    if ← seg.queue.isEmpty then
+      ag.segments.set rest
+
+def Agenda.afterDelay (ag : Agenda) (delay : Nat) (action : IO Unit) : IO Unit := do
+  ag.add! (delay + (← ag.getTime)) action
+
+partial def Agenda.propagate (ag : Agenda) : IO Unit := do
+  match ← ag.firstItem? with
+  | none => return ()
+  | some action =>
+    action
+    ag.removeFirst!
+    ag.propagate
+----
+
+===== 기본 함수 상자와 복합 회로
+
+지연 상수와 논리 연산을 정의한 뒤, ``inverter``, ``andGate``, ``orGate``, 그리고 이들을 조합한 ``halfAdder``와 ``fullAdder``를 작성합니다.
+
+[source,lean]
+----
+structure SimConfig where
+  agenda        : Agenda
+  inverterDelay : Nat := 2
+  andGateDelay  : Nat := 3
+  orGateDelay   : Nat := 5
+
+def logicalNot (s : Nat) : Nat := if s == 0 then 1 else 0
+def logicalAnd (a b : Nat) : Nat := if a == 1 && b == 1 then 1 else 0
+def logicalOr  (a b : Nat) : Nat := if a == 1 || b == 1 then 1 else 0
+
+def inverter (cfg : SimConfig) (input output : Wire) : IO Unit :=
+  input.addAction! do
+    let newVal := logicalNot (← input.getSignal)
+    cfg.agenda.afterDelay cfg.inverterDelay (output.setSignal! newVal)
+
+def andGate (cfg : SimConfig) (a1 a2 output : Wire) : IO Unit := do
+  let act : IO Unit := do
+    let newVal := logicalAnd (← a1.getSignal) (← a2.getSignal)
+    cfg.agenda.afterDelay cfg.andGateDelay (output.setSignal! newVal)
+  a1.addAction! act
+  a2.addAction! act
+
+def orGate (cfg : SimConfig) (a1 a2 output : Wire) : IO Unit := do
+  let act : IO Unit := do
+    let newVal := logicalOr (← a1.getSignal) (← a2.getSignal)
+    cfg.agenda.afterDelay cfg.orGateDelay (output.setSignal! newVal)
+  a1.addAction! act
+  a2.addAction! act
+
+def halfAdder (cfg : SimConfig) (a b s c : Wire) : IO Unit := do
+  let d ← makeWire
+  let e ← makeWire
+  orGate cfg a b d
+  andGate cfg a b c
+  inverter cfg c e
+  andGate cfg d e s
+
+def fullAdder (cfg : SimConfig) (a b cIn sum cOut : Wire) : IO Unit := do
+  let s  ← makeWire
+  let c1 ← makeWire
+  let c2 ← makeWire
+  halfAdder cfg b cIn s c1
+  halfAdder cfg a s sum c2
+  orGate cfg c1 c2 cOut
+----
+
+===== 시뮬레이션 실행 예시
+
+전선에 **탐침(probe)**을 달아 신호가 바뀔 때마다 시각과 새 값을 출력하게 하고, 반가산기 시뮬레이션을 실행해 봅시다.
+
+[source,lean]
+----
+def probeWire (cfg : SimConfig) (name : String) (w : Wire) : IO Unit :=
+  w.addAction! do
+    IO.println s!"{name} {← cfg.agenda.getTime}  New-value = {← w.getSignal}"
+
+def runHalfAdderDemo : IO Unit := do
+  let cfg : SimConfig := { agenda := ← makeAgenda }
+  let input1 ← makeWire
+  let input2 ← makeWire
+  let sum    ← makeWire
+  let carry  ← makeWire
+  probeWire cfg "sum" sum       -- sum 0  New-value = 0
+  probeWire cfg "carry" carry   -- carry 0  New-value = 0
+  halfAdder cfg input1 input2 sum carry
+  input1.setSignal! 1
+  cfg.agenda.propagate          -- sum 8  New-value = 1
+  input2.setSignal! 1
+  cfg.agenda.propagate          -- carry 11  New-value = 1
+                                -- sum 16  New-value = 0
+----
+
+시각 0에서 출발해 ``input1``을 1로 바꾸고 전파하면 시각 8에 ``sum``이 1이 됩니다. 이어서 ``input2``도 1로 바꾸고 전파하면 시각 11에 ``carry``가 1로, 시각 16에 ``sum``이 0으로 바뀝니다.
+
+===== 연습문제 3.28
+
+``andGate``와 같은 구조로 기본 논리 상자 ``orGate``를 정의하고, 두 입력의 모든 조합(0/0, 0/1, 1/0, 1/1)에 대해 지연 후 출력이 올바른지 시뮬레이션으로 검증하십시오.
+
+===== 연습문제 3.29
+
+``orGate``를 기본 상자로 두지 않고, 드 모르간의 법칙에 따라 **AND 게이트와 인버터만 조합한 복합 회로**로 정의하십시오. 이 복합 ``orGate``의 총 지연 시간은 ``andGateDelay``와 ``inverterDelay``로 어떻게 표현되나요?
+
+===== 연습문제 3.30
+
+그림 3.27은 latexmath:[n]개의 전가산기를 연결해 두 latexmath:[n]비트 이진수를 더하는 **리플 캐리 가산기(ripple-carry adder)**입니다. 전선 리스트 ``as``, ``bs``, ``ss``와 최종 올림수 전선 ``c``를 인수로 받아 회로를 구성하는 ``rippleCarryAdder``를 작성하십시오. 또한 latexmath:[n]비트 리플 캐리 가산기가 완전한 출력을 내기까지 걸리는 총 지연 시간을 ``andGateDelay``, ``orGateDelay``, ``inverterDelay``로 나타내십시오.
+
+.그림 3.27: latexmath:[n]비트 리플 캐리 가산기
+[literal]
+----
+  A_1  B_1         A_2  B_2               A_n  B_n
+   │    │           │    │                 │    │
+   ▼    ▼           ▼    ▼                 ▼    ▼
+ ┌────────┐   C_1 ┌────────┐   C_2       ┌────────┐   C_n = 0
+ │   FA   │◀──────│   FA   │◀───── ... ◀─│   FA   │◀─── 0
+ └──┬──┬──┘       └──┬──┬──┘             └──┬──┬──┘
+    │  │             │                      │
+    ▼  ▼             ▼                      ▼
+    C  S_1          S_2                    S_n
+----
+
+===== 연습문제 3.31
+
+``Wire.addAction!``은 새 동작을 전선의 목록에 추가한 직후 **즉시 한 번 실행**합니다. 이 초기화 단계가 왜 꼭 필요한지 설명하십시오. 만약 ``act``를 즉시 실행하지 않도록 바꾸면 위 반가산기 시뮬레이션 결과가 어떻게 달라지나요?
+
+===== 연습문제 3.32
+
+아젠다의 각 시간 세그먼트는 동작들을 **큐(FIFO)**에 저장합니다. 만약 큐 대신 스택(LIFO, 리스트의 맨 앞에 넣고 맨 앞에서 꺼냄)을 사용하면 어떤 문제가 생기나요? 같은 시각에 입력이 ``(0, 1)``에서 ``(1, 0)``으로 동시에 바뀌는 AND 게이트를 예로 들어 추적해 보십시오.
+
+==== 제약의 전파
+
+전통적인 컴퓨터 프로그램은 미리 정해진 입력에서 원하는 출력을 계산하는 **단방향 계산**으로 조직됩니다. 그러나 과학·공학 모델은 종종 물리량들 사이의 **관계(relation)**로 기술됩니다. 예를 들어 금속 막대의 처짐 latexmath:[d], 힘 latexmath:[F], 길이 latexmath:[L], 단면적 latexmath:[A], 탄성 계수 latexmath:[E] 사이의 관계는 다음과 같습니다.
+
+[stem]
+++++
+d A E = F L
+++++
+
+이 등식은 단방향이 아닙니다. 다섯 개의 양 중 아무 네 개만 주어지면 나머지 하나를 구할 수 있습니다. 이 절에서는 관계 자체를 직접 표현하고 어느 방향으로든 값을 추론하는 **제약 전파(constraint propagation)** 시스템을 구축합니다.footnote:[제약 전파는 이반 서덜랜드(Ivan Sutherland, 1963)의 SKETCHPAD 시스템에서 처음 등장했으며, 앨런 보닝(Alan Borning, 1977)의 ThingLab과 서스먼·스톨먼·스틸의 전기 회로 해석 연구로 발전했습니다.]
+
+예를 들어 섭씨 온도 latexmath:[C]와 화씨 온도 latexmath:[F]의 관계는 다음과 같습니다.
+
+[stem]
+++++
+9 C = 5 (F - 32)
+++++
+
+이 관계는 기본 제약 상자(``adder``, ``multiplier``, ``constant``)와 이들을 연결하는 **커넥터(connector)**들의 네트워크로 표현할 수 있습니다(그림 3.28).
+
+.그림 3.28: latexmath:[9C = 5(F - 32)]를 표현한 제약 네트워크
+[literal]
+----
+              ┌───────┐       ┌───────┐       ┌───────┐
+  C ─────────▶│ m1    │       │    m1 │◀──v──▶│ a1    │
+              │  ×  p │◀──u──▶│ p  ×  │       │  +  s │◀───▶ F
+  [ 9 ]──w───▶│ m2    │       │    m2 │       │ a2    │
+              └───────┘       └───▲───┘       └───▲───┘
+                                  │ x             │ y
+                                [ 5 ]          [ 32 ]
+----
+
+커넥터에 값이 설정되면(사용자나 연결된 제약 상자에 의해), 그 커넥터는 방금 값을 알려 준 제약을 제외한 모든 연결 제약 상자를 깨워 새 값이 들어왔음을 알립니다. 깨어난 각 제약 상자는 자신의 커넥터들을 살펴 나머지 미지 커넥터의 값을 결정할 수 있으면 그 값을 설정하고, 이 변화가 다시 네트워크 전체로 전파됩니다.
+
+===== 제약 시스템 구현하기
+
+Lean 4에서는 각 제약(``Constraint``)에 고유 식별자 ``id : Nat``를 부여해, 값을 설정한 주체(``informant``)와 철회하는 주체(``retractor``)를 안전하고 명확하게 비교할 수 있습니다. (사용자는 예를 들어 ``userId := 0``으로 구분합니다.)
+
+[source,lean]
+----
+structure Constraint where
+  id        : Nat
+  onValue   : IO Unit
+  onNoValue : IO Unit
+
+structure Connector where
+  value       : IO.Ref (Option Float)
+  informant   : IO.Ref (Option Nat)
+  constraints : IO.Ref (List Constraint)
+
+def makeConnector : IO Connector := do
+  return {
+    value       := ← IO.mkRef none
+    informant   := ← IO.mkRef none
+    constraints := ← IO.mkRef []
+  }
+
+def Connector.hasValue (c : Connector) : IO Bool := do
+  return (← c.informant.get).isSome
+
+def Connector.getValue (c : Connector) : IO Float := do
+  match ← c.value.get with
+  | some v => return v
+  | none => throw (IO.userError "커넥터에 값이 없습니다")
+
+def forEachExcept (exceptId : Nat) (f : Constraint → IO Unit)
+    (cs : List Constraint) : IO Unit := do
+  for c in cs do
+    if c.id != exceptId then
+      f c
+
+def Connector.setValue! (c : Connector) (newVal : Float) (setterId : Nat) : IO Unit := do
+  if !(← c.hasValue) then
+    c.value.set (some newVal)
+    c.informant.set (some setterId)
+    forEachExcept setterId (·.onValue) (← c.constraints.get)
+  else
+    let cur ← c.getValue
+    if cur != newVal then
+      throw (IO.userError s!"Contradiction ({cur}, {newVal})")
+
+def Connector.forgetValue! (c : Connector) (retractorId : Nat) : IO Unit := do
+  if (← c.informant.get) == some retractorId then
+    c.informant.set none
+    c.value.set none
+    forEachExcept retractorId (·.onNoValue) (← c.constraints.get)
+
+def Connector.connect (c : Connector) (newC : Constraint) : IO Unit := do
+  let cs ← c.constraints.get
+  if !(cs.any (·.id == newC.id)) then
+    c.constraints.set (newC :: cs)
+  if ← c.hasValue then
+    newC.onValue
+----
+
+이제 고유 ID 발급기를 이용해 기본 제약 생성자 ``adder``, ``multiplier``, ``constant``, 그리고 ``probeConnector``를 정의합니다.
+
+[source,lean]
+----
+structure IdGen where
+  nextId : IO.Ref Nat
+
+def IdGen.new : IO IdGen := do return { nextId := ← IO.mkRef 1 }
+def IdGen.fresh (g : IdGen) : IO Nat := do
+  let id ← g.nextId.get
+  g.nextId.set (id + 1)
+  return id
+
+def adder (gen : IdGen) (a1 a2 sum : Connector) : IO Constraint := do
+  let myId ← gen.fresh
+  let processNew : IO Unit := do
+    if (← a1.hasValue) && (← a2.hasValue) then
+      sum.setValue! ((← a1.getValue) + (← a2.getValue)) myId
+    else if (← a1.hasValue) && (← sum.hasValue) then
+      a2.setValue! ((← sum.getValue) - (← a1.getValue)) myId
+    else if (← a2.hasValue) && (← sum.hasValue) then
+      a1.setValue! ((← sum.getValue) - (← a2.getValue)) myId
+  let processForget : IO Unit := do
+    sum.forgetValue! myId
+    a1.forgetValue! myId
+    a2.forgetValue! myId
+    processNew
+  let me : Constraint := { id := myId, onValue := processNew, onNoValue := processForget }
+  a1.connect me; a2.connect me; sum.connect me
+  return me
+
+def multiplier (gen : IdGen) (m1 m2 prod : Connector) : IO Constraint := do
+  let myId ← gen.fresh
+  let processNew : IO Unit := do
+    if ((← m1.hasValue) && (← m1.getValue) == 0.0) ||
+       ((← m2.hasValue) && (← m2.getValue) == 0.0) then
+      prod.setValue! 0.0 myId
+    else if (← m1.hasValue) && (← m2.hasValue) then
+      prod.setValue! ((← m1.getValue) * (← m2.getValue)) myId
+    else if (← prod.hasValue) && (← m1.hasValue) then
+      m2.setValue! ((← prod.getValue) / (← m1.getValue)) myId
+    else if (← prod.hasValue) && (← m2.hasValue) then
+      m1.setValue! ((← prod.getValue) / (← m2.getValue)) myId
+  let processForget : IO Unit := do
+    prod.forgetValue! myId
+    m1.forgetValue! myId
+    m2.forgetValue! myId
+    processNew
+  let me : Constraint := { id := myId, onValue := processNew, onNoValue := processForget }
+  m1.connect me; m2.connect me; prod.connect me
+  return me
+
+def constant (gen : IdGen) (val : Float) (c : Connector) : IO Constraint := do
+  let myId ← gen.fresh
+  let me : Constraint := {
+    id := myId
+    onValue := throw (IO.userError "Unknown request -- CONSTANT")
+    onNoValue := throw (IO.userError "Unknown request -- CONSTANT")
+  }
+  c.connect me
+  c.setValue! val myId
+  return me
+
+def probeConnector (gen : IdGen) (name : String) (c : Connector) : IO Constraint := do
+  let myId ← gen.fresh
+  let me : Constraint := {
+    id := myId
+    onValue := do IO.println s!"Probe: {name} = {← c.getValue}"
+    onNoValue := do IO.println s!"Probe: {name} = ?"
+  }
+  c.connect me
+  return me
+----
+
+===== 제약 시스템 사용하기
+
+이제 섭씨-화씨 온도 변환 네트워크를 구성하고 양방향으로 값을 전파해 봅시다.
+
+[source,lean]
+----
+def celsiusFahrenheitConverter (gen : IdGen) (c f : Connector) : IO Unit := do
+  let u ← makeConnector
+  let v ← makeConnector
+  let w ← makeConnector
+  let x ← makeConnector
+  let y ← makeConnector
+  let _ ← multiplier gen c w u
+  let _ ← multiplier gen v x u
+  let _ ← adder gen v y f
+  let _ ← constant gen 9.0 w
+  let _ ← constant gen 5.0 x
+  let _ ← constant gen 32.0 y
+
+def runTempDemo : IO Unit := do
+  let gen ← IdGen.new
+  let userId := 0
+  let c ← makeConnector
+  let f ← makeConnector
+  celsiusFahrenheitConverter gen c f
+  let _ ← probeConnector gen "Celsius temp" c
+  let _ ← probeConnector gen "Fahrenheit temp" f
+  c.setValue! 25.0 userId
+  -- Probe: Celsius temp = 25.000000
+  -- Probe: Fahrenheit temp = 77.000000
+  c.forgetValue! userId
+  -- Probe: Celsius temp = ?
+  -- Probe: Fahrenheit temp = ?
+  f.setValue! 212.0 userId
+  -- Probe: Fahrenheit temp = 212.000000
+  -- Probe: Celsius temp = 100.000000
+----
+
+만약 ``c.forgetValue! userId``를 호출하지 않고 곧바로 ``f.setValue! 212.0 userId``를 실행하면, 커넥터 ``f``가 이미 77.0이라는 값을 가지고 있으므로 ``Contradiction (77.0, 212.0)`` 모순 오류를 발생시킵니다. 값을 철회한 뒤 ``f``에 212.0을 설정하면 **똑같은 네트워크**가 반대 방향으로 작동하여 ``c``를 100.0으로 자동 계산합니다. 이처럼 계산의 **무방향성(nondirectionality)**이 제약 기반 시스템의 가장 큰 특징입니다.
+
+===== 연습문제 3.33
+
+기본 제약 ``multiplier``, ``adder``, ``constant``를 조합하여, 세 커넥터 ``a``, ``b``, ``c``에 대해 ``c``가 ``a``와 ``b``의 평균이 되도록 제약하는 ``averager``를 작성하십시오.
+
+===== 연습문제 3.34
+
+루이스 리즈너(Louis Reasoner)는 커넥터 ``b``가 항상 ``a``의 제곱이 되는 제곱기 ``squarer``를 다음과 같이 간단히 구현하려 합니다.
+
+[source,lean]
+----
+def squarerWrong (gen : IdGen) (a b : Connector) : IO Constraint :=
+  multiplier gen a a b
+----
+
+이 설계에는 심각한 결함이 있습니다. 무엇이 문제인지 설명하십시오.
+
+===== 연습문제 3.35
+
+벤 비트디들은 연습문제 3.34의 문제를 해결하려면 ``squarer``를 새로운 **기본 제약**으로 직접 정의해야 한다고 조언합니다. ``b``에 값이 들어오면 음수 여부를 검사한 뒤 latexmath:[\sqrt{b}]를 ``a``에 설정하고, ``a``에 값이 들어오면 latexmath:[a^2]을 ``b``에 설정하는 기본 제약 ``squarer``를 완성하십시오.
+
+===== 연습문제 3.36
+
+전역 환경에서 두 커넥터 ``a``, ``b``를 만들고 ``a.setValue! 10.0 userId``를 호출했을 때, 내부에서 ``forEachExcept setterId (·.onValue) constraints``가 평가되는 시점의 환경 다이어그램을 그리십시오.
+
+===== 연습문제 3.37
+
+앞선 ``celsiusFahrenheitConverter``는 중간 커넥터 ``u, v, w, x, y``를 일일이 만들어야 해서 다소 번거롭습니다. 다음처럼 **식 중심(expression-oriented)** 스타일로 제약 네트워크를 조립할 수 있도록, 두 커넥터를 받아 새 출력 커넥터를 반환하는 제약 연산자 ``cAdd``, ``cSub``, ``cMul``, ``cDiv``, ``cVal``을 정의하십시오.footnote:[식 중심 스타일은 중간 변수 이름을 지을 필요가 없어 간결합니다. 반면 명령형 스타일의 ``adder`` 등은 제약 객체 자체에 대한 핸들을 반환하므로, 제약 객체에 직접 메시지를 보내야 하는 확장에 유리합니다. 명령형 구현 위에 식 중심 인터페이스를 얹는 것은 쉽지만 그 반대는 어렵습니다.]
+
+[source,lean]
+----
+def cAdd (gen : IdGen) (x y : Connector) : IO Connector := do
+  let z ← makeConnector
+  let _ ← adder gen x y z
+  return z
+
+-- 목표 사용 형태:
+-- def celsiusFahrenheitExpr (gen : IdGen) (x : Connector) : IO Connector := do
+--   let nine  ← cVal gen 9.0
+--   let five  ← cVal gen 5.0
+--   let ratio ← cDiv gen nine five
+--   let prod  ← cMul gen ratio x
+--   let off   ← cVal gen 32.0
+--   cAdd gen prod off
+----
