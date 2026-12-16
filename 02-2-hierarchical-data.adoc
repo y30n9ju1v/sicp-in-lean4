@@ -99,7 +99,7 @@ def oneThroughFour : List Nat := [1, 2, 3, 4]
 #eval 5 :: oneThroughFour   -- [5, 1, 2, 3, 4]
 ----
 
-Scheme에서는 ``car``와 ``cdr``을 중첩 적용(``cadr``, ``caddr`` 등)해 리스트의 원소를 꺼냈지만, Lean 4에서는 **패턴 매칭**(__pattern matching__)을 사용해 리스트의 구조를 안전하고 직관적으로 분해합니다.footnote:[빈 리스트 ``[]``에 ``car``를 호출하면 런타임 오류가 발생하는 Scheme과 달리, Lean 4의 ``head?``와 ``tail?``은 빈 리스트일 때 ``none``을 반환하는 ``Option`` 타입을 돌려주거나, 패턴 매칭을 통해 빈 리스트 경우를 빠짐없이 처리하도록 컴파일러가 강제합니다.]
+Scheme에서는 ``car``와 ``cdr``을 중첩 적용(``cadr``, ``caddr`` 등)해 리스트의 원소를 꺼냈지만, Lean 4에서는 **패턴 매칭**(__pattern matching__)을 사용해 리스트의 구조를 안전하고 직관적으로 분해합니다. footnote:[빈 리스트 ``[]``에 ``car``를 호출하면 런타임 오류가 발생하는 Scheme과 달리, Lean 4의 ``head?``와 ``tail?``은 빈 리스트일 때 ``none``을 반환하는 ``Option`` 타입을 돌려주거나, 패턴 매칭을 통해 빈 리스트 경우를 빠짐없이 처리하도록 컴파일러가 강제합니다.]
 
 ===== 리스트 연산
 
