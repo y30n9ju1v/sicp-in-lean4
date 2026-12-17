@@ -1,5 +1,7 @@
 = 컴퓨터 프로그램의 구조와 해석 (Lean 4 판): Structure and Interpretation of Computer Programs in Lean 4
-Harold Abelson, Gerald Jay Sussman, Julie Sussman (원저) · Lean 4 한국어 번안
+Harold Abelson, Gerald Jay Sussman, Julie Sussman (원저)
+:translator: y30n9ju1v
+:translator-email: y30n9ju1v@gmail.com
 :doctype: book
 :encoding: utf-8
 :lang: ko
